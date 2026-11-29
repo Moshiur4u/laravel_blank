@@ -128,6 +128,7 @@ class PermissionSeederTable extends Seeder
             'user.activity.logs',
             'blank-invoice',
             'money-receipt',
+            'quotation.delete'
 
         ];
         foreach ($permissions as $permission) {
