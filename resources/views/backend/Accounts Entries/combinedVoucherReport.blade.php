@@ -167,6 +167,29 @@
                                 </div>
                             </div>
                         </div>
+                        {{-- Bank ও MFS voucher-এর সংখ্যা এবং মোট payment একই summary card-এ দেখায়। --}}
+                        <div class="col-12 col-sm-6 col-xl">
+                            <div class="border-0 card bg-light h-100">
+                                <div class="card-body">
+                                    <div class="mb-2 text-muted">Bank/MFS Summary</div>
+                                    <div class="d-flex align-items-center justify-content-between">
+                                        <div class="text-center flex-fill">
+                                            <div class="small text-muted">Vouchers</div>
+                                            <div class="fs-5 fw-bold text-primary">
+                                                {{ number_format($bankMfsVoucherCount) }}
+                                            </div>
+                                        </div>
+                                        <div style="width:4px;height:60px;background:#0d6efd;"></div>
+                                        <div class="text-center flex-fill">
+                                            <div class="text-muted">Payment</div>
+                                            <div class="fs-5 fw-bold text-success">
+                                                ৳{{ number_format($bankMfsTotal, 2) }}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
 
                         <div class="col-12 col-sm-6 col-xl">
                             <div class="border-0 card bg-light h-100">
@@ -224,6 +247,11 @@
                             <strong>Cash in Hand:</strong> {{-- cash in hand-এর label দেখায়। --}}
                             ৳{{ number_format($cashInHandTotal, 2) }} {{-- cash balance format করে দেখায়। --}}
                         </p> {{-- cash in hand-এর লাইন শেষ করে। --}}
+                        <p class="mb-3"> {{-- Bank/MFS voucher count ও payment total প্রিন্টে দেখায়। --}}
+                            <strong>Bank/MFS Summary:</strong>
+                            {{ number_format($bankMfsVoucherCount) }} vouchers,
+                            Payment ৳{{ number_format($bankMfsTotal, 2) }}
+                        </p>
                         <p class="mb-1"> {{-- employee voucher count আলাদা লাইনে দেখায়। --}}
                             <strong>Employee Vouchers:</strong> {{-- employee voucher summary label দেখায়। --}}
                             {{ number_format($employeeVoucherCount) }} vouchers, {{-- employee voucher-এর সংখ্যা দেখায়। --}}
@@ -261,137 +289,223 @@
                                 @forelse ($vouchers as $voucher)
                                     @php
                                         $isEmployeeVoucher = $voucher->voucher_category === 'employee';
-                                        $isLinkedVoucher = in_array(
+                                        $isReturnVoucher = in_array(
                                             $voucher->voucherable_type,
-                                            [
-                                                \App\Models\Supplierledger::class,
-                                                \App\Models\CustomerLedger::class,
-                                                \App\Models\ProductReturn::class,
-                                            ],
+                                            [\App\Models\ProductReturn::class, \App\Models\PurchaseReturn::class],
                                             true,
                                         );
-                                        $isReturnVoucher =
-                                            $voucher->voucherable_type === \App\Models\ProductReturn::class;
+                                        $editFormId = 'voucher-edit-'.$voucher->voucher_category.'-'.$voucher->voucher_id;
                                     @endphp
-                                    <tr>
-                                        <td>{{ \Illuminate\Support\Carbon::parse($voucher->report_date)->format('d M Y') }}
-                                        </td>
-                                        <td class="fw-semibold">{{ $voucher->voucher_code ?: '—' }}</td>
+                                    <tr data-voucher-row data-voucher-form-id="{{ $editFormId }}">
                                         <td>
-                                            @if ($voucher->voucher_category === 'employee')
-                                                Employee
-                                            @else
-                                                {{ $voucherTypes[$voucher->voucher_category] ?? $voucher->voucher_category }}
-                                            @endif
-                                        </td>
-                                        <td>
-                                            @if ($voucher->voucher_category === 'employee')
-                                                {{ $expenseTypes[$voucher->voucher_head] ?? $voucher->voucher_head }}
-                                            @else
-                                                {{ $voucher->voucher_head }}
-                                            @endif
-                                        </td>
-                                        <td class="text-end fw-semibold">
-                                            @if ($voucher->voucher_category !== 'credit')
-                                                ৳{{ number_format((float) $voucher->amount, 2) }}
-                                            @else
-                                                —
-                                            @endif
-                                        </td>
-                                        <td class="text-end fw-semibold">
-                                            @if ($voucher->voucher_category === 'credit')
-                                                ৳{{ number_format((float) $voucher->amount, 2) }}
-                                            @else
-                                                —
-                                            @endif
-                                        </td>
-                                        <td>{{ $voucher->employee_name ?: '—' }}</td>
-                                        <td>{{ $voucher->created_by_name }}</td>
-                                        <td>{{ $voucher->reference ?: $voucher->description ?: '—' }}</td>
-                                        <td class="no-print">
-                                            @if ($isReturnVoucher)
-                                                <span class="text-muted small">Managed by product return</span>
-                                            @else
+                                            @if (!$isReturnVoucher)
                                                 @canany(['voucher.edit', 'reports.all_access'])
-                                                    <details>
-                                                        <summary class="btn btn-sm btn-outline-primary">Edit</summary>
-                                                        <form method="POST"
-                                                            action="{{ route('voucher-report.combined.update', [$voucher->voucher_category, $voucher->voucher_id]) }}"
-                                                            class="mt-2" style="min-width: 240px">
-                                                            @csrf
-                                                            @method('PUT')
-                                                            <input type="hidden" name="from_date" value="{{ $startDate }}">
-                                                            <input type="hidden" name="to_date" value="{{ $endDate }}">
-                                                            <input type="hidden" name="voucher" value="{{ $voucherSearch }}">
-                                                            <input type="hidden" name="created_by" value="{{ $selectedCreator }}">
-                                                            <label class="mb-1 form-label small">Date</label>
-                                                            <input type="date"
-                                                                name="{{ $isEmployeeVoucher ? 'payment_date' : 'voucher_date' }}"
-                                                                class="mb-2 form-control form-control-sm"
-                                                                value="{{ \Illuminate\Support\Carbon::parse($voucher->report_date)->toDateString() }}"
-                                                                @if ($isEmployeeVoucher) max="{{ today()->toDateString() }}" @endif
-                                                                required>
-                                                            <label class="mb-1 form-label small">Amount</label>
-                                                            <input type="number" name="amount"
-                                                                class="mb-2 form-control form-control-sm" min="0.01"
-                                                                max="9999999999.99" step="0.01"
-                                                                value="{{ number_format((float) $voucher->amount, 2, '.', '') }}"
-                                                                required>
-                                                            @if ($isEmployeeVoucher)
-                                                                <label class="mb-1 form-label small">Expense Type</label>
-                                                                <select name="expense_type"
-                                                                    class="mb-2 form-select form-select-sm" required>
-                                                                    @foreach ($expenseTypes as $type => $label)
-                                                                        <option value="{{ $type }}"
-                                                                            @selected($voucher->voucher_head === $type)>
-                                                                            {{ $label }}
-                                                                        </option>
-                                                                    @endforeach
-                                                                </select>
-                                                                <label class="mb-1 form-label small">Reference</label>
-                                                                <input type="text" name="reference" maxlength="100"
-                                                                    class="mb-2 form-control form-control-sm"
-                                                                    value="{{ $voucher->reference }}">
-                                                                <label class="mb-1 form-label small">Notes</label>
-                                                                <textarea name="notes" maxlength="2000" rows="2" class="mb-2 form-control form-control-sm">{{ $voucher->description }}</textarea>
-                                                            @elseif (!$isLinkedVoucher)
-                                                                <label class="mb-1 form-label small">Voucher Head</label>
-                                                                <input type="text" name="expense_income_type"
-                                                                    maxlength="100" class="mb-2 form-control form-control-sm"
-                                                                    value="{{ $voucher->voucher_head }}">
-                                                                <label class="mb-1 form-label small">Reference</label>
-                                                                <input type="text" name="reference" maxlength="100"
-                                                                    class="mb-2 form-control form-control-sm"
-                                                                    value="{{ $voucher->reference }}">
-                                                                <label class="mb-1 form-label small">Description</label>
-                                                                <textarea name="description" maxlength="2000" rows="2" class="mb-2 form-control form-control-sm">{{ $voucher->description }}</textarea>
-                                                            @endif
-                                                            <button type="submit" class="btn btn-sm btn-primary">Save
-                                                                Changes</button>
-                                                        </form>
-                                                    </details>
-                                                @endcanany
-                                                @canany(['voucher.delete', 'reports.all_access'])
-                                                    <form method="POST"
-                                                        action="{{ route('voucher-report.combined.destroy', [$voucher->voucher_category, $voucher->voucher_id]) }}"
-                                                        class="mt-2" data-swal-delete
-                                                        data-delete-message="Delete this voucher? If it is linked to a sale invoice, the invoice will be voided and its stock, ledger, and payment entries will be reversed.">
+                                                    <form id="{{ $editFormId }}" method="POST"
+                                                        action="{{ route('voucher-report.combined.update', [$voucher->voucher_category, $voucher->voucher_id]) }}"
+                                                        class="d-none">
                                                         @csrf
-                                                        @method('DELETE')
+                                                        @method('PUT')
                                                         <input type="hidden" name="from_date" value="{{ $startDate }}">
                                                         <input type="hidden" name="to_date" value="{{ $endDate }}">
                                                         <input type="hidden" name="voucher" value="{{ $voucherSearch }}">
                                                         <input type="hidden" name="created_by" value="{{ $selectedCreator }}">
-                                                        <button type="submit"
-                                                            class="btn btn-sm btn-outline-danger">Delete</button>
                                                     </form>
-                                                @else
-                                                    <button type="button" class="mt-2 btn btn-sm btn-outline-danger"
-                                                        data-voucher-delete-denied
-                                                        data-delete-message="Delete this voucher? If it is linked to a sale invoice, the invoice will be voided and its stock, ledger, and payment entries will be reversed.">
-                                                        Delete
-                                                    </button>
                                                 @endcanany
+                                            @endif
+                                            <span data-voucher-display>
+                                                {{ \Illuminate\Support\Carbon::parse($voucher->report_date)->format('d M Y') }}
+                                            </span>
+                                            @if (!$isReturnVoucher)
+                                                @canany(['voucher.edit', 'reports.all_access'])
+                                                    <input form="{{ $editFormId }}" type="date"
+                                                        name="{{ $isEmployeeVoucher ? 'payment_date' : 'voucher_date' }}"
+                                                        value="{{ \Illuminate\Support\Carbon::parse($voucher->report_date)->toDateString() }}"
+                                                        class="form-control form-control-sm d-none voucher-inline-control"
+                                                        data-voucher-control aria-label="Date"
+                                                        @if ($isEmployeeVoucher) max="{{ today()->toDateString() }}" @endif
+                                                        required>
+                                                @endcanany
+                                            @endif
+                                        </td>
+                                        <td class="fw-semibold">
+                                            <span data-voucher-display>{{ $voucher->voucher_code ?: '—' }}</span>
+                                        </td>
+                                        <td>
+                                            <span data-voucher-display>
+                                                @if ($isEmployeeVoucher)
+                                                    Employee
+                                                @else
+                                                    {{ $voucherTypes[$voucher->voucher_category] ?? $voucher->voucher_category }}
+                                                @endif
+                                            </span>
+                                            @if (!$isEmployeeVoucher && !$isReturnVoucher)
+                                                @canany(['voucher.edit', 'reports.all_access'])
+                                                    {{-- Type বদলালে amount input সংশ্লিষ্ট Debit/Credit ঘরে সরানো হয়। --}}
+                                                    <select form="{{ $editFormId }}" name="voucher_type"
+                                                        class="form-select form-select-sm d-none voucher-inline-control"
+                                                        data-voucher-control data-voucher-type aria-label="Voucher Type"
+                                                        required>
+                                                        @foreach ($voucherTypes as $type => $label)
+                                                            <option value="{{ $type }}"
+                                                                @selected($voucher->voucher_category === $type)>
+                                                                {{ $label }}
+                                                            </option>
+                                                        @endforeach
+                                                    </select>
+                                                @endcanany
+                                            @endif
+                                        </td>
+                                        <td>
+                                            <span data-voucher-display>
+                                                @if ($isEmployeeVoucher)
+                                                    {{ $expenseTypes[$voucher->voucher_head] ?? $voucher->voucher_head }}
+                                                @else
+                                                    {{ $voucher->voucher_head === 'CashAtBank' ? 'Bank Transaction' : ($voucher->voucher_head === 'MFS' ? 'MFS Transaction' : $voucher->voucher_head) }}
+                                                @endif
+                                            </span>
+                                            @if (!$isReturnVoucher)
+                                                @canany(['voucher.edit', 'reports.all_access'])
+                                                    @if ($isEmployeeVoucher)
+                                                        <select form="{{ $editFormId }}" name="expense_type"
+                                                            class="form-select form-select-sm d-none voucher-inline-control"
+                                                            data-voucher-control data-voucher-expense-type
+                                                            aria-label="Expense Type" required>
+                                                            @foreach ($expenseTypes as $type => $label)
+                                                                <option value="{{ $type }}"
+                                                                    @selected($voucher->voucher_head === $type)>
+                                                                    {{ $label }}
+                                                                </option>
+                                                            @endforeach
+                                                        </select>
+                                                    @else
+                                                        {{-- বর্তমান head-সহ সব voucher head একই ঘরে বাছাই করা যায়। --}}
+                                                        <select form="{{ $editFormId }}" name="expense_income_type"
+                                                            class="form-select form-select-sm d-none voucher-inline-control"
+                                                            data-voucher-control aria-label="Voucher Head" required>
+                                                            @foreach ($voucherHeads as $voucherHead)
+                                                                <option value="{{ $voucherHead }}"
+                                                                    @selected($voucher->voucher_head === $voucherHead)>
+                                                                    {{ $voucherHead }}
+                                                                </option>
+                                                            @endforeach
+                                                            @if (!$voucherHeads->contains($voucher->voucher_head))
+                                                                <option value="{{ $voucher->voucher_head }}" selected>
+                                                                    {{ $voucher->voucher_head }}
+                                                                </option>
+                                                            @endif
+                                                        </select>
+                                                    @endif
+                                                @endcanany
+                                            @endif
+                                        </td>
+                                        <td class="text-end fw-semibold" data-voucher-amount-cell="debit">
+                                            <span data-voucher-display>
+                                                @if ($voucher->voucher_category !== 'credit')
+                                                    ৳{{ number_format((float) $voucher->amount, 2) }}
+                                                @else
+                                                    —
+                                                @endif
+                                            </span>
+                                            <div data-voucher-amount-slot="debit">
+                                                @if ($voucher->voucher_category !== 'credit' && !$isReturnVoucher)
+                                                    @canany(['voucher.edit', 'reports.all_access'])
+                                                        <input form="{{ $editFormId }}" type="number" name="amount"
+                                                            value="{{ number_format((float) $voucher->amount, 2, '.', '') }}"
+                                                            min="0.01" max="9999999999.99" step="0.01"
+                                                            class="form-control form-control-sm d-none voucher-inline-control"
+                                                            data-voucher-control data-voucher-amount
+                                                            aria-label="Debit amount" required>
+                                                    @endcanany
+                                                @endif
+                                            </div>
+                                        </td>
+                                        <td class="text-end fw-semibold" data-voucher-amount-cell="credit">
+                                            <span data-voucher-display>
+                                                @if ($voucher->voucher_category === 'credit')
+                                                    ৳{{ number_format((float) $voucher->amount, 2) }}
+                                                @else
+                                                    —
+                                                @endif
+                                            </span>
+                                            <div data-voucher-amount-slot="credit">
+                                                @if ($voucher->voucher_category === 'credit' && !$isReturnVoucher)
+                                                    @canany(['voucher.edit', 'reports.all_access'])
+                                                        <input form="{{ $editFormId }}" type="number" name="amount"
+                                                            value="{{ number_format((float) $voucher->amount, 2, '.', '') }}"
+                                                            min="0.01" max="9999999999.99" step="0.01"
+                                                            class="form-control form-control-sm d-none voucher-inline-control"
+                                                            data-voucher-control data-voucher-amount
+                                                            aria-label="Credit amount" required>
+                                                    @endcanany
+                                                @endif
+                                            </div>
+                                        </td>
+                                        <td><span data-voucher-display>{{ $voucher->employee_name ?: '—' }}</span></td>
+                                        <td><span data-voucher-display>{{ $voucher->created_by_name }}</span></td>
+                                        <td>
+                                            <span data-voucher-display>
+                                                {{ $voucher->reference ?: $voucher->description ?: '—' }}
+                                            </span>
+                                            @if (!$isReturnVoucher)
+                                                @canany(['voucher.edit', 'reports.all_access'])
+                                                    <input form="{{ $editFormId }}" type="text" name="reference"
+                                                        maxlength="100" value="{{ $voucher->reference }}"
+                                                        class="form-control form-control-sm mb-1 d-none voucher-inline-control"
+                                                        data-voucher-control aria-label="Reference">
+                                                    @if ($isEmployeeVoucher)
+                                                        <textarea form="{{ $editFormId }}" name="notes" maxlength="2000" rows="2"
+                                                            class="form-control form-control-sm d-none voucher-inline-control"
+                                                            data-voucher-control data-voucher-notes
+                                                            aria-label="Notes">{{ $voucher->description }}</textarea>
+                                                    @else
+                                                        <textarea form="{{ $editFormId }}" name="description" maxlength="2000"
+                                                            rows="2"
+                                                            class="form-control form-control-sm d-none voucher-inline-control"
+                                                            data-voucher-control
+                                                            aria-label="Description">{{ $voucher->description }}</textarea>
+                                                    @endif
+                                                @endcanany
+                                            @endif
+                                        </td>
+                                        <td class="no-print">
+                                            @if ($isReturnVoucher)
+                                                <span class="text-muted small">Managed by return</span>
+                                            @else
+                                                <div class="d-flex flex-wrap gap-1 align-items-start">
+                                                    @canany(['voucher.edit', 'reports.all_access'])
+                                                        {{-- Edit চালু করলে একই row-এর data cell-এ input দেখা যায়। --}}
+                                                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                                            data-voucher-edit>Edit</button>
+                                                        <div class="d-none d-flex gap-1 voucher-inline-actions"
+                                                            data-voucher-actions>
+                                                            <button type="submit" form="{{ $editFormId }}"
+                                                                class="btn btn-sm btn-primary">Save</button>
+                                                            <button type="button" class="btn btn-sm btn-outline-secondary"
+                                                                data-voucher-cancel>Cancel</button>
+                                                        </div>
+                                                    @endcanany
+                                                    @canany(['voucher.delete', 'reports.all_access'])
+                                                        <form method="POST"
+                                                            action="{{ route('voucher-report.combined.destroy', [$voucher->voucher_category, $voucher->voucher_id]) }}"
+                                                            class="m-0" data-swal-delete
+                                                            data-delete-message="Delete this voucher? If it is linked to a sale invoice, the invoice will be voided and its stock, ledger, and payment entries will be reversed.">
+                                                            @csrf
+                                                            @method('DELETE')
+                                                            <input type="hidden" name="from_date" value="{{ $startDate }}">
+                                                            <input type="hidden" name="to_date" value="{{ $endDate }}">
+                                                            <input type="hidden" name="voucher" value="{{ $voucherSearch }}">
+                                                            <input type="hidden" name="created_by" value="{{ $selectedCreator }}">
+                                                            <button type="submit"
+                                                                class="btn btn-sm btn-outline-danger">Delete</button>
+                                                        </form>
+                                                    @else
+                                                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                                            data-voucher-delete-denied
+                                                            data-delete-message="Delete this voucher? If it is linked to a sale invoice, the invoice will be voided and its stock, ledger, and payment entries will be reversed.">
+                                                            Delete
+                                                        </button>
+                                                    @endcanany
+                                                </div>
                                             @endif
                                         </td>
                                     </tr>
@@ -470,6 +584,15 @@
                 page-break-inside: avoid;
             }
 
+            .voucher-inline-control,
+            .voucher-inline-actions {
+                display: none !important;
+            }
+
+            [data-voucher-display] {
+                display: inline !important;
+            }
+
             .print-summary {
                 display: flex !important;
                 flex-wrap: nowrap !important;
@@ -505,8 +628,98 @@
 
 @section('scripts')
     <script>
+        function moveVoucherAmountInput(row) {
+            const amountInput = row.querySelector('[data-voucher-amount]');
+            const voucherType = row.querySelector('[data-voucher-type]');
+            if (!amountInput) {
+                return;
+            }
+
+            const amountColumn = voucherType ? voucherType.value : 'debit';
+            const target = row.querySelector('[data-voucher-amount-slot="' + amountColumn + '"]');
+            if (target) {
+                target.appendChild(amountInput);
+            }
+        }
+
+        function setVoucherRowEditing(row, editing) {
+            const form = document.getElementById(row.dataset.voucherFormId);
+            if (!form) {
+                console.error('The inline voucher edit form is unavailable.');
+                return;
+            }
+
+            if (!editing) {
+                form.reset();
+            }
+
+            row.querySelectorAll('[data-voucher-display]').forEach(function(element) {
+                element.classList.toggle('d-none', editing);
+            });
+            row.querySelectorAll('[data-voucher-control]').forEach(function(element) {
+                element.classList.toggle('d-none', !editing);
+            });
+
+            const editButton = row.querySelector('[data-voucher-edit]');
+            const editActions = row.querySelector('[data-voucher-actions]');
+            if (editButton) {
+                editButton.classList.toggle('d-none', editing);
+            }
+            if (editActions) {
+                editActions.classList.toggle('d-none', !editing);
+            }
+
+            const expenseType = row.querySelector('[data-voucher-expense-type]');
+            const notes = row.querySelector('[data-voucher-notes]');
+            if (expenseType && notes) {
+                notes.required = expenseType.value === 'other';
+            }
+
+            moveVoucherAmountInput(row);
+        }
+
+        document.addEventListener('change', function(event) {
+            if (!(event.target instanceof Element)) {
+                return;
+            }
+
+            const row = event.target.closest('[data-voucher-row]');
+            if (!row) {
+                return;
+            }
+
+            if (event.target.matches('[data-voucher-type]')) {
+                moveVoucherAmountInput(row);
+            }
+
+            if (event.target.matches('[data-voucher-expense-type]')) {
+                const notes = row.querySelector('[data-voucher-notes]');
+                if (notes) {
+                    notes.required = event.target.value === 'other';
+                }
+            }
+        });
+
         document.addEventListener('click', function(event) {
             if (!(event.target instanceof Element)) {
+                return;
+            }
+
+            const editButton = event.target.closest('[data-voucher-edit]');
+            if (editButton) {
+                const row = editButton.closest('[data-voucher-row]');
+                if (row) {
+                    setVoucherRowEditing(row, true);
+                }
+                return;
+            }
+
+            const cancelButton = event.target.closest('[data-voucher-cancel]');
+            if (cancelButton) {
+                const row = cancelButton.closest('[data-voucher-row]');
+                if (row) {
+                    setVoucherRowEditing(row, false);
+                }
                 return;
             }
 

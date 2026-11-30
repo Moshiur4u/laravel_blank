@@ -14,6 +14,15 @@ class VoucherEntry extends Model
         'credit' => 'Credit',
     ];
 
+    public static function salesPaymentHead(?string $paymentMethod): string
+    {
+        return match (strtolower((string) $paymentMethod)) {
+            'cash' => 'Cash',
+            'bank' => 'Bank Transaction',
+            default => 'MFS Transaction',
+        };
+    }
+
     protected $fillable = [
         'voucher_code',
         'voucher_type',
@@ -27,6 +36,7 @@ class VoucherEntry extends Model
         'created_by_name',
         'voucherable_type',
         'voucherable_id',
+        'ledger_reversal_data',
     ];
 
     protected function casts(): array
@@ -34,6 +44,7 @@ class VoucherEntry extends Model
         return [
             'voucher_date' => 'date',
             'amount' => 'decimal:2',
+            'ledger_reversal_data' => 'array',
         ];
     }
 

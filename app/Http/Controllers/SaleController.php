@@ -355,7 +355,7 @@ class SaleController extends Controller
                 $customerName = $customer?->name ?? $validated['customer_name'] ?? 'Walk-in Customer';
                 VoucherEntry::createWithCode([
                     'voucher_type' => 'credit',
-                    'expense_income_type' => $customerName,
+                    'expense_income_type' => VoucherEntry::salesPaymentHead($invoice->payment_method),
                     'voucher_date' => today(),
                     'amount' => number_format($paymentAmount, 2, '.', ''),
                     'reference' => $invoice->invoice_no,

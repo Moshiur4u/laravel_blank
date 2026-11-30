@@ -6,6 +6,7 @@ use App\Models\CustomerLedgerPayment;
 use App\Models\Product;
 use App\Models\SaleInvoice;
 use App\Models\User;
+use App\Models\VoucherAccount;
 use App\Models\VoucherEntry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +17,7 @@ uses(RefreshDatabase::class);
 
 test('walk-in sales receive the full invoice amount and existing customers can pay partially', function () {
     $employee = User::factory()->create();
+    $employee->givePermissionTo(Permission::findOrCreate('sales.create', 'web'));
     $categoryId = DB::table('product_categories')->insertGetId(['category_name' => 'Payment Test Category']);
     $brandId = DB::table('brands')->insertGetId(['name' => 'Payment Test Brand']);
     $product = Product::create([
@@ -59,7 +61,7 @@ test('walk-in sales receive the full invoice amount and existing customers can p
         ->assertSee('Taka two hundred only.');
     $this->assertDatabaseHas('voucher_entries', [
         'voucher_type' => 'credit',
-        'expense_income_type' => 'Walk-in Customer',
+        'expense_income_type' => 'Cash',
         'amount' => '200.00',
         'reference' => $walkInInvoice->invoice_no,
         'created_by' => $employee->id,
@@ -94,11 +96,240 @@ test('walk-in sales receive the full invoice amount and existing customers can p
         ->and((float) $customerInvoice->due_amount)->toBe(60.0);
     $this->assertDatabaseHas('voucher_entries', [
         'voucher_type' => 'credit',
-        'expense_income_type' => $customer->name,
+        'expense_income_type' => 'Cash',
         'amount' => '40.00',
         'reference' => $customerInvoice->invoice_no,
         'created_by' => $employee->id,
     ]);
+});
+
+test('bank checkout creates a Bank Transaction voucher and the cashbook groups bank and MFS receipts', function () {
+    $employee = User::factory()->create(['email_verified_at' => now()]);
+    $employee->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $employee->givePermissionTo(Permission::findOrCreate('voucher.edit', 'web'));
+    $employee->givePermissionTo(Permission::findOrCreate('sales.create', 'web'));
+    $categoryId = DB::table('product_categories')->insertGetId(['category_name' => 'Bank Sale Category']);
+    $brandId = DB::table('brands')->insertGetId(['name' => 'Bank Sale Brand']);
+    $product = Product::create([
+        'productName' => 'Bank Sale Product',
+        'product_categorie_id' => $categoryId,
+        'brand_id' => $brandId,
+        'price' => 100,
+        'unit' => '10',
+        'stock_unit' => '10',
+    ]);
+    $customer = Customer::create([
+        'name' => 'Bank Sale Customer',
+        'phone' => '01700000011',
+        'customer_type' => 'temporary',
+        'status' => 1,
+    ]);
+
+    $this->actingAs($employee)
+        ->post(route('sales.store'), [
+            'customer_phone' => $customer->phone,
+            'save_customer' => 'no',
+            'discount_amount' => 0,
+            'vat_amount' => 0,
+            'amount_paid' => 40,
+            'payment_method' => 'bank',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 100],
+            ],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('auto_print', true);
+
+    $bankInvoice = SaleInvoice::query()->latest('id')->firstOrFail();
+    $bankLedger = CustomerLedger::query()->where('sale_invoice_id', $bankInvoice->id)->firstOrFail();
+    $bankVoucher = VoucherEntry::query()
+        ->where('voucherable_type', CustomerLedger::class)
+        ->where('voucherable_id', $bankLedger->id)
+        ->firstOrFail();
+    VoucherAccount::create(['name' => 'Transfer Clearing']);
+
+    expect($bankVoucher->expense_income_type)->toBe('Bank Transaction')
+        ->and((float) $bankVoucher->amount)->toBe(40.0);
+
+    $this->actingAs($employee)
+        ->post(route('sales.store'), [
+            'customer_phone' => '01700000012',
+            'save_customer' => 'no',
+            'customer_name' => 'MFS Sale Customer',
+            'discount_amount' => 0,
+            'vat_amount' => 0,
+            'payment_method' => 'nagad',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 100],
+            ],
+        ])
+        ->assertRedirect();
+
+    $mfsInvoice = SaleInvoice::query()->latest('id')->firstOrFail();
+    $mfsVoucher = VoucherEntry::query()
+        ->where('voucherable_type', SaleInvoice::class)
+        ->where('voucherable_id', $mfsInvoice->id)
+        ->firstOrFail();
+    expect($mfsVoucher->expense_income_type)->toBe('MFS Transaction');
+
+    $reportUrl = route('voucher-report.combined', [
+        'from_date' => today()->toDateString(),
+        'to_date' => today()->toDateString(),
+    ]);
+    $this->actingAs($employee)
+        ->get($reportUrl)
+        ->assertOk()
+        ->assertSee('Bank/MFS Summary')
+        ->assertSee('Bank Transaction')
+        ->assertSee('name="expense_income_type"', false)
+        ->assertSee('name="voucher_type"', false)
+        ->assertSee('data-voucher-row', false)
+        ->assertSee('data-voucher-edit', false)
+        ->assertSee('data-voucher-actions', false)
+        ->assertSee('class="d-flex flex-wrap gap-1 align-items-start"', false)
+        ->assertSee('data-voucher-amount-slot="credit"', false)
+        ->assertSee('Transfer Clearing')
+        ->assertViewHas('bankMfsVoucherCount', 2)
+        ->assertViewHas('bankMfsTotal', 140.0)
+        ->assertViewHas('creditVoucherCount', 0)
+        ->assertViewHas('creditTotal', 0.0)
+        ->assertViewHas('cashInHandTotal', 0.0);
+
+    $this->actingAs($employee)
+        ->put(route('voucher-report.combined.update', ['credit', $bankVoucher->id]), [
+            'voucher_date' => today()->toDateString(),
+            'amount' => '45.00',
+            'expense_income_type' => 'Transfer Clearing',
+            'reference' => 'UPDATED-BANK-REFERENCE',
+            'description' => 'Updated bank receipt details',
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ])
+        ->assertRedirect($reportUrl);
+
+    expect((float) $bankVoucher->fresh()->amount)->toBe(45.0)
+        ->and($bankVoucher->fresh()->expense_income_type)->toBe('Transfer Clearing')
+        ->and($bankVoucher->fresh()->reference)->toBe('UPDATED-BANK-REFERENCE')
+        ->and($bankVoucher->fresh()->description)->toBe('Updated bank receipt details')
+        ->and((float) $bankLedger->fresh()->payment_amount)->toBe(45.0)
+        ->and((float) $bankLedger->fresh()->due_amount)->toBe(55.0)
+        ->and((float) $bankInvoice->fresh()->amount_paid)->toBe(45.0)
+        ->and((float) $bankInvoice->fresh()->due_amount)->toBe(55.0);
+
+    $this->actingAs($employee)
+        ->get($reportUrl)
+        ->assertSee('Transfer Clearing')
+        ->assertViewHas('bankMfsVoucherCount', 2)
+        ->assertViewHas('bankMfsTotal', 145.0)
+        ->assertViewHas('creditVoucherCount', 0)
+        ->assertViewHas('creditTotal', 0.0);
+
+    $this->actingAs($employee)
+        ->put(route('voucher-report.combined.update', ['credit', $bankVoucher->id]), [
+            'voucher_date' => today()->toDateString(),
+            'amount' => '46.00',
+            'voucher_type' => 'debit',
+            'expense_income_type' => 'Transfer Clearing',
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ])
+        ->assertRedirect()
+        ->assertSessionHasErrors('amount');
+
+    expect($bankVoucher->fresh()->voucher_type)->toBe('credit')
+        ->and((float) $bankLedger->fresh()->payment_amount)->toBe(45.0);
+
+    $this->actingAs($employee)
+        ->put(route('voucher-report.combined.update', ['credit', $bankVoucher->id]), [
+            'voucher_date' => today()->toDateString(),
+            'amount' => '45.00',
+            'voucher_type' => 'debit',
+            'expense_income_type' => 'Transfer Clearing',
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ])
+        ->assertRedirect($reportUrl);
+
+    expect($bankVoucher->fresh()->voucher_type)->toBe('debit')
+        ->and((float) $bankLedger->fresh()->payment_amount)->toBe(0.0)
+        ->and((float) $bankLedger->fresh()->due_amount)->toBe(100.0)
+        ->and((float) $bankInvoice->fresh()->amount_paid)->toBe(0.0)
+        ->and((float) $bankInvoice->fresh()->due_amount)->toBe(100.0);
+
+    $this->actingAs($employee)
+        ->get($reportUrl)
+        ->assertViewHas('debitTotal', 45.0)
+        ->assertViewHas('creditVoucherCount', 0)
+        ->assertViewHas('creditTotal', 0.0)
+        ->assertViewHas('bankMfsVoucherCount', 1)
+        ->assertViewHas('bankMfsTotal', 100.0);
+
+    $employee->givePermissionTo(Permission::findOrCreate('Update_today_Invoice', 'web'));
+    $this->actingAs($employee)
+        ->put(route('sales.invoice.update', $bankInvoice->id), [
+            'discount_type' => 'amount',
+            'discount_value' => 0,
+            'vat_percentage' => 0,
+            'ait_percentage' => 0,
+            'amount_paid' => 30,
+            'payment_method' => 'bank',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 100],
+            ],
+        ])
+        ->assertSessionHasErrors('amount_paid');
+
+    expect((float) $bankInvoice->fresh()->amount_paid)->toBe(0.0)
+        ->and((float) $bankLedger->fresh()->payment_amount)->toBe(0.0);
+
+    $this->actingAs($employee)
+        ->put(route('voucher-report.combined.update', ['debit', $bankVoucher->id]), [
+            'voucher_date' => today()->toDateString(),
+            'amount' => '45.00',
+            'voucher_type' => 'credit',
+            'expense_income_type' => 'Transfer Clearing',
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ])
+        ->assertRedirect($reportUrl);
+
+    expect($bankVoucher->fresh()->voucher_type)->toBe('credit')
+        ->and($bankVoucher->fresh()->ledger_reversal_data)->toBeNull()
+        ->and((float) $bankLedger->fresh()->payment_amount)->toBe(45.0)
+        ->and((float) $bankLedger->fresh()->due_amount)->toBe(55.0)
+        ->and((float) $bankInvoice->fresh()->amount_paid)->toBe(45.0)
+        ->and((float) $bankInvoice->fresh()->due_amount)->toBe(55.0);
+
+    $this->actingAs($employee)
+        ->get($reportUrl)
+        ->assertViewHas('bankMfsVoucherCount', 2)
+        ->assertViewHas('bankMfsTotal', 145.0);
+
+    $this->actingAs($employee)
+        ->put(route('voucher-report.combined.update', ['credit', $mfsVoucher->id]), [
+            'voucher_date' => today()->toDateString(),
+            'amount' => '100.00',
+            'voucher_type' => 'debit',
+            'expense_income_type' => 'MFS Transaction',
+        ])
+        ->assertRedirect();
+
+    expect($mfsVoucher->fresh()->voucher_type)->toBe('debit')
+        ->and((float) $mfsInvoice->fresh()->amount_paid)->toBe(0.0)
+        ->and((float) $mfsInvoice->fresh()->due_amount)->toBe(100.0);
+
+    $this->actingAs($employee)
+        ->put(route('voucher-report.combined.update', ['debit', $mfsVoucher->id]), [
+            'voucher_date' => today()->toDateString(),
+            'amount' => '100.00',
+            'voucher_type' => 'credit',
+            'expense_income_type' => 'MFS Transaction',
+        ])
+        ->assertRedirect();
+
+    expect($mfsVoucher->fresh()->voucher_type)->toBe('credit')
+        ->and((float) $mfsInvoice->fresh()->amount_paid)->toBe(100.0)
+        ->and((float) $mfsInvoice->fresh()->due_amount)->toBe(0.0);
 });
 
 test('sales use entered unit prices for invoices and profit and calculate AIT', function () {

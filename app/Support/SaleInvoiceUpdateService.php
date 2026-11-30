@@ -73,6 +73,29 @@ class SaleInvoiceUpdateService
                 ->lockForUpdate()
                 ->first();
 
+            $hasReversedVoucher = VoucherEntry::query()
+                ->whereNotNull('ledger_reversal_data')
+                ->where(function ($query) use ($invoice, $ledger) {
+                    $query->where(function ($source) use ($invoice) {
+                        $source->where('voucherable_type', SaleInvoice::class)
+                            ->where('voucherable_id', $invoice->id);
+                    });
+
+                    if ($ledger) {
+                        $query->orWhere(function ($source) use ($ledger) {
+                            $source->where('voucherable_type', CustomerLedger::class)
+                                ->where('voucherable_id', $ledger->id);
+                        });
+                    }
+                })
+                ->exists();
+
+            if ($hasReversedVoucher) {
+                throw ValidationException::withMessages([
+                    'amount_paid' => 'Restore the linked voucher to its original type before editing this invoice.',
+                ]);
+            }
+
             $subtotal = 0.0;
             $lineItems = [];
             $oldPurchasePrices = $oldItems
@@ -267,6 +290,9 @@ class SaleInvoiceUpdateService
         if ($voucher) {
             $voucher->update([
                 'amount' => number_format($paymentAmount, 2, '.', ''),
+                'expense_income_type' => VoucherEntry::salesPaymentHead($invoice->payment_method),
+                'voucherable_type' => CustomerLedger::class,
+                'voucherable_id' => $ledger->id,
             ]);
 
             return;
@@ -275,7 +301,7 @@ class SaleInvoiceUpdateService
         $creator = auth()->user();
         VoucherEntry::createWithCode([
             'voucher_type' => 'credit',
-            'expense_income_type' => $customerName,
+            'expense_income_type' => VoucherEntry::salesPaymentHead($invoice->payment_method),
             'voucher_date' => $ledger->sale_date,
             'amount' => number_format($paymentAmount, 2, '.', ''),
             'reference' => $invoice->invoice_no,
@@ -318,7 +344,7 @@ class SaleInvoiceUpdateService
             $creator = auth()->user();
             VoucherEntry::createWithCode([
                 'voucher_type' => 'credit',
-                'expense_income_type' => $customerName,
+                'expense_income_type' => VoucherEntry::salesPaymentHead($invoice->payment_method),
                 'voucher_date' => today(),
                 'amount' => number_format($paymentAmount, 2, '.', ''),
                 'reference' => $invoice->invoice_no,
@@ -342,6 +368,9 @@ class SaleInvoiceUpdateService
 
         $firstVoucher->update([
             'amount' => number_format($paymentAmount - $otherAmounts, 2, '.', ''),
+            'expense_income_type' => VoucherEntry::salesPaymentHead($invoice->payment_method),
+            'voucherable_type' => SaleInvoice::class,
+            'voucherable_id' => $invoice->id,
         ]);
     }
 }

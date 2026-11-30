@@ -11,6 +11,7 @@ use App\Models\SupplierLedgerPayment;
 use App\Models\Supplierledger;
 use App\Models\SaleInvoice;
 use App\Models\User;
+use App\Models\VoucherAccount;
 use App\Models\VoucherEntry;
 use App\Support\ExcelCsvExport;
 use App\Support\SaleInvoiceVoidService;
@@ -75,21 +76,39 @@ class CombinedVoucherReportController extends Controller
         $totals = $reportQuery()
             ->selectRaw("SUM(CASE WHEN voucher_category = 'employee' THEN 1 ELSE 0 END) as employee_voucher_count")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' THEN 1 ELSE 0 END) as debit_voucher_count")
-            ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' THEN 1 ELSE 0 END) as credit_voucher_count")
+            ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN 1 ELSE 0 END) as credit_voucher_count")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'employee' THEN amount ELSE 0 END) as employee_total")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' THEN amount ELSE 0 END) as debit_total")
-            ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' THEN amount ELSE 0 END) as credit_total")
+            ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN amount ELSE 0 END) as credit_total")
             ->first();
 
         $employeeTotal = (float) $totals->employee_total;
         $debitTotal = (float) $totals->debit_total;
         $creditTotal = (float) $totals->credit_total;
+        $bankMfsQuery = fn () => $reportQuery()
+            ->where('voucher_category', 'credit')
+            ->whereNotNull('payment_method')
+            ->where('payment_method', '!=', 'cash');
+        $bankMfsTotals = $bankMfsQuery()
+            ->selectRaw('COUNT(*) as voucher_count')
+            ->selectRaw("SUM(CASE WHEN payment_method = 'bank' THEN amount ELSE 0 END) as cash_at_bank_total")
+            ->selectRaw("SUM(CASE WHEN payment_method != 'bank' THEN amount ELSE 0 END) as mfs_total")
+            ->first();
+        $bankMfsVoucherCount = (int) $bankMfsTotals->voucher_count;
+        $cashAtBankTotal = (float) $bankMfsTotals->cash_at_bank_total;
+        $mfsTotal = (float) $bankMfsTotals->mfs_total;
+        $bankMfsTotal = $cashAtBankTotal + $mfsTotal;
 
         $vouchers = $reportQuery()
             ->orderByDesc('report_date')
             ->orderByDesc('voucher_code')
             ->paginate(30)
             ->withQueryString();
+        $voucherHeads = collect(['Cash', 'Bank Transaction', 'MFS Transaction'])
+            ->merge(VoucherAccount::query()->orderBy('name')->pluck('name'))
+            ->filter()
+            ->unique()
+            ->values();
 
         $creatorsQuery = User::query()->visibleToCurrentUser(); // combined report-এ বর্তমান user-এর জন্য দৃশ্যমান creator-দের query করে।
 
@@ -100,12 +119,15 @@ class CombinedVoucherReportController extends Controller
             'selectedCreator' => $createdBy,
             'creators' => $creatorsQuery->orderBy('name')->get(['id', 'name']),
             'vouchers' => $vouchers,
+            'voucherHeads' => $voucherHeads,
             'employeeVoucherCount' => (int) $totals->employee_voucher_count,
             'debitVoucherCount' => (int) $totals->debit_voucher_count,
             'creditVoucherCount' => (int) $totals->credit_voucher_count,
             'employeeTotal' => $employeeTotal,
             'debitTotal' => $debitTotal,
             'creditTotal' => $creditTotal,
+            'bankMfsVoucherCount' => $bankMfsVoucherCount,
+            'bankMfsTotal' => $bankMfsTotal,
             'cashInHandTotal' => $creditTotal - ($employeeTotal + $debitTotal),
             'expenseTypes' => EmployeePaymentVoucher::EXPENSE_TYPES,
             'voucherTypes' => VoucherEntry::TYPES,
@@ -154,12 +176,13 @@ class CombinedVoucherReportController extends Controller
             $validated = $request->validate([
                 'voucher_date' => ['required', 'date'],
                 'amount' => ['required', 'numeric', 'decimal:0,2', 'min:0.01', 'max:9999999999.99'],
+                'voucher_type' => ['nullable', 'in:debit,credit'],
                 'expense_income_type' => ['nullable', 'string', 'max:100'],
                 'reference' => ['nullable', 'string', 'max:100'],
                 'description' => ['nullable', 'string', 'max:2000'],
             ]);
 
-            DB::transaction(function () use ($validated, $category, $voucherId) {
+            DB::transaction(function () use ($validated, $category, $voucherId, $request) {
                 $voucher = VoucherEntry::query()
                     ->where('voucher_type', $category)
                     ->lockForUpdate()
@@ -175,20 +198,71 @@ class CombinedVoucherReportController extends Controller
                     ]);
                 }
                 $amount = number_format($this->moneyToCents($validated['amount']) / 100, 2, '.', '');
+                $originalType = $voucher->voucher_type;
+                $newType = $validated['voucher_type'] ?? $originalType;
+                $typeChanged = $newType !== $originalType;
+                $linkedLedger = in_array($voucher->voucherable_type, [
+                    CustomerLedger::class,
+                    Supplierledger::class,
+                    SaleInvoice::class,
+                ], true);
+                $oldAmountCents = $this->moneyToCents($voucher->amount);
+                $newAmountCents = $this->moneyToCents($amount);
 
-                if ($voucher->voucherable_type === Supplierledger::class) {
-                    $this->updateSupplierPayment($voucher, $validated['voucher_date'], $amount);
-                } elseif ($voucher->voucherable_type === CustomerLedger::class) {
-                    $this->updateCustomerPayment($voucher, $validated['voucher_date'], $amount);
+                if (($typeChanged || $voucher->ledger_reversal_data !== null)
+                    && $linkedLedger
+                    && $newAmountCents !== $oldAmountCents) {
+                    throw ValidationException::withMessages([
+                        'amount' => 'The amount of a linked voucher must stay unchanged when changing its type or restoring its ledger entry.',
+                    ]);
+                }
+
+                if ($voucher->ledger_reversal_data !== null) {
+                    if ($typeChanged) {
+                        $reversalData = $voucher->ledger_reversal_data;
+                        if ($newType !== ($reversalData['original_type'] ?? null)) {
+                            throw ValidationException::withMessages([
+                                'voucher_type' => 'A reversed linked voucher can only be restored to its original type.',
+                            ]);
+                        }
+
+                        $this->restoreLinkedVoucher($voucher, $reversalData, $validated['voucher_date']);
+                        $voucher->ledger_reversal_data = null;
+                    }
+                } elseif ($typeChanged) {
+                    $reversalData = $this->reverseLinkedVoucher($voucher);
+                    if ($reversalData !== null) {
+                        $voucher->ledger_reversal_data = [
+                            ...$reversalData,
+                            'original_type' => $originalType,
+                        ];
+                    }
                 } else {
-                    $voucher->expense_income_type = $validated['expense_income_type'] ?? $voucher->expense_income_type;
+                    if ($voucher->voucherable_type === Supplierledger::class) {
+                        $this->updateSupplierPayment($voucher, $validated['voucher_date'], $amount);
+                    } elseif ($voucher->voucherable_type === CustomerLedger::class) {
+                        $this->updateCustomerPayment($voucher, $validated['voucher_date'], $amount);
+                    } elseif ($voucher->voucherable_type === SaleInvoice::class) {
+                        $this->updateSaleInvoicePayment($voucher, $amount);
+                    }
+                }
+
+                $voucher->expense_income_type = $validated['expense_income_type'] ?? $voucher->expense_income_type;
+                if ($request->has('reference')) {
                     $voucher->reference = $validated['reference'] ?? null;
+                }
+                if ($request->has('description')) {
                     $voucher->description = $validated['description'] ?? null;
                 }
 
                 $voucher->update([
                     'voucher_date' => $validated['voucher_date'],
                     'amount' => $amount,
+                    'voucher_type' => $newType,
+                    'voucher_code' => $typeChanged && $voucher->voucher_code
+                        ? preg_replace('/^(DBV|CRV)-/', $newType === 'debit' ? 'DBV-' : 'CRV-', $voucher->voucher_code)
+                        : $voucher->voucher_code,
+                    'ledger_reversal_data' => $voucher->ledger_reversal_data,
                 ]);
             });
         }
@@ -248,9 +322,11 @@ class CombinedVoucherReportController extends Controller
                     ]);
                 }
 
-                if ($voucher->voucherable_type === Supplierledger::class) {
+                if ($voucher->ledger_reversal_data === null
+                    && $voucher->voucherable_type === Supplierledger::class) {
                     $this->deleteSupplierPayment($voucher);
-                } elseif ($voucher->voucherable_type === CustomerLedger::class) {
+                } elseif ($voucher->ledger_reversal_data === null
+                    && $voucher->voucherable_type === CustomerLedger::class) {
                     $this->deleteCustomerPayment($voucher);
                 }
 
@@ -312,12 +388,26 @@ class CombinedVoucherReportController extends Controller
         $totals = $this->combinedVoucherQuery($startDate, $endDate, $voucherSearch, $createdBy)
             ->selectRaw("SUM(CASE WHEN voucher_category = 'employee' THEN 1 ELSE 0 END) as employee_voucher_count")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' THEN 1 ELSE 0 END) as debit_voucher_count")
-            ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' THEN 1 ELSE 0 END) as credit_voucher_count")
+            ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN 1 ELSE 0 END) as credit_voucher_count")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'employee' THEN amount ELSE 0 END) as employee_total")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' THEN amount ELSE 0 END) as debit_total")
-            ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' THEN amount ELSE 0 END) as credit_total")
+            ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN amount ELSE 0 END) as credit_total")
             ->first();
         $vouchers = $this->combinedVoucherQuery($startDate, $endDate, $voucherSearch, $createdBy)
+            ->orderByDesc('report_date')
+            ->orderByDesc('voucher_code')
+            ->cursor();
+        $bankMfsTotals = $this->combinedVoucherQuery($startDate, $endDate, $voucherSearch, $createdBy)
+            ->where('voucher_category', 'credit')
+            ->whereNotNull('payment_method')
+            ->where('payment_method', '!=', 'cash')
+            ->selectRaw("SUM(CASE WHEN payment_method = 'bank' THEN amount ELSE 0 END) as cash_at_bank_total")
+            ->selectRaw("SUM(CASE WHEN payment_method != 'bank' THEN amount ELSE 0 END) as mfs_total")
+            ->first();
+        $bankMfsVouchers = $this->combinedVoucherQuery($startDate, $endDate, $voucherSearch, $createdBy)
+            ->where('voucher_category', 'credit')
+            ->whereNotNull('payment_method')
+            ->where('payment_method', '!=', 'cash')
             ->orderByDesc('report_date')
             ->orderByDesc('voucher_code')
             ->cursor();
@@ -325,7 +415,9 @@ class CombinedVoucherReportController extends Controller
         return ExcelCsvExport::download('cashbook-report-'.now()->format('Ymd-His').'.csv', function (callable $writeRow) use ( // downloaded file-এর নাম CashBook রাখে।
             $periodLabel,
             $totals,
-            $vouchers
+            $vouchers,
+            $bankMfsTotals,
+            $bankMfsVouchers
         ): void {
             $writeRow(['CashBook Report']); // export file-এর report title-কে CashBook নামে দেখায়।
             $writeRow(['Period', $periodLabel]);
@@ -335,6 +427,8 @@ class CombinedVoucherReportController extends Controller
             $writeRow(['Employee Voucher Total', number_format((float) $totals->employee_total, 2, '.', '')]);
             $writeRow(['Total Debit', number_format((float) $totals->debit_total, 2, '.', '')]);
             $writeRow(['Total Credit', number_format((float) $totals->credit_total, 2, '.', '')]);
+            $writeRow(['CashAtBank', number_format((float) $bankMfsTotals->cash_at_bank_total, 2, '.', '')]);
+            $writeRow(['MFS Total', number_format((float) $bankMfsTotals->mfs_total, 2, '.', '')]);
             $writeRow([]);
             $writeRow(['Date', 'Voucher No.', 'Voucher Type', 'Voucher Head', 'Debit', 'Credit', 'Employee', 'Created By', 'Reference / Description']);
 
@@ -345,7 +439,11 @@ class CombinedVoucherReportController extends Controller
                     : (VoucherEntry::TYPES[$voucher->voucher_category] ?? $voucher->voucher_category);
                 $voucherHead = $voucher->voucher_category === 'employee'
                     ? (EmployeePaymentVoucher::EXPENSE_TYPES[$voucher->voucher_head] ?? $voucher->voucher_head)
-                    : $voucher->voucher_head;
+                    : match ($voucher->voucher_head) {
+                        'CashAtBank' => 'Bank Transaction',
+                        'MFS' => 'MFS Transaction',
+                        default => $voucher->voucher_head,
+                    };
 
                 $writeRow([
                     Carbon::parse($voucher->report_date)->format('Y-m-d'),
@@ -356,6 +454,21 @@ class CombinedVoucherReportController extends Controller
                     $isCredit ? number_format((float) $voucher->amount, 2, '.', '') : '',
                     $voucher->employee_name,
                     $voucher->created_by_name,
+                    $voucher->reference ?: $voucher->description,
+                ]);
+            }
+
+            $writeRow([]);
+            $writeRow(['Bank/MFS Summary']);
+            $writeRow(['Date', 'Voucher No.', 'Category', 'Payment Method', 'Amount', 'Reference / Description']);
+            foreach ($bankMfsVouchers as $voucher) {
+                $category = $voucher->payment_method === 'bank' ? 'Bank Transaction' : 'MFS Transaction';
+                $writeRow([
+                    Carbon::parse($voucher->report_date)->format('Y-m-d'),
+                    $voucher->voucher_code,
+                    $category,
+                    $voucher->payment_method,
+                    number_format((float) $voucher->amount, 2, '.', ''),
                     $voucher->reference ?: $voucher->description,
                 ]);
             }
@@ -374,7 +487,7 @@ class CombinedVoucherReportController extends Controller
     {
         $employeeVouchers = DB::table('employee_payment_vouchers')
             ->leftJoin('users as creators', 'creators.id', '=', 'employee_payment_vouchers.created_by')
-            ->whereBetween('employee_payment_vouchers.payment_date', [$startDate, $endDate])
+            ->whereBetween(DB::raw('DATE(employee_payment_vouchers.payment_date)'), [$startDate, $endDate])
             ->select('employee_payment_vouchers.payment_date as report_date')
             ->addSelect('employee_payment_vouchers.id as voucher_id')
             ->addSelect('employee_payment_vouchers.voucher_no as voucher_code')
@@ -387,23 +500,43 @@ class CombinedVoucherReportController extends Controller
             ->addSelect('employee_payment_vouchers.reference')
             ->addSelect('employee_payment_vouchers.notes as description')
             ->selectRaw('NULL as voucherable_type')
-            ->selectRaw('NULL as voucherable_id');
+            ->selectRaw('NULL as voucherable_id')
+            ->selectRaw('NULL as payment_method');
 
         $generalVouchers = DB::table('voucher_entries')
-            ->whereBetween('voucher_date', [$startDate, $endDate])
-            ->select('voucher_date as report_date')
-            ->addSelect('id as voucher_id')
-            ->addSelect('voucher_code')
-            ->addSelect('voucher_type as voucher_category')
-            ->addSelect('expense_income_type as voucher_head')
+            ->leftJoin('customer_ledgers as voucher_customer_ledgers', function ($join) {
+                $join->on('voucher_customer_ledgers.id', '=', 'voucher_entries.voucherable_id')
+                    ->where('voucher_entries.voucherable_type', CustomerLedger::class);
+            })
+            ->leftJoin('sale_invoices as voucher_sale_invoices', function ($join) {
+                $join->on('voucher_sale_invoices.id', '=', 'voucher_entries.voucherable_id')
+                    ->where('voucher_entries.voucherable_type', SaleInvoice::class);
+            })
+            ->whereBetween(DB::raw('DATE(voucher_entries.voucher_date)'), [$startDate, $endDate])
+            ->select('voucher_entries.voucher_date as report_date')
+            ->addSelect('voucher_entries.id as voucher_id')
+            ->addSelect('voucher_entries.voucher_code')
+            ->addSelect('voucher_entries.voucher_type as voucher_category')
+            ->addSelect('voucher_entries.expense_income_type as voucher_head')
             ->selectRaw('NULL as employee_name')
-            ->addSelect('created_by as created_by_id')
-            ->addSelect('created_by_name')
-            ->addSelect('amount')
-            ->addSelect('reference')
-            ->addSelect('description')
-            ->addSelect('voucherable_type')
-            ->addSelect('voucherable_id');
+            ->addSelect('voucher_entries.created_by as created_by_id')
+            ->addSelect('voucher_entries.created_by_name')
+            ->addSelect('voucher_entries.amount')
+            ->addSelect('voucher_entries.reference')
+            ->addSelect('voucher_entries.description')
+            ->addSelect('voucher_entries.voucherable_type')
+            ->addSelect('voucher_entries.voucherable_id')
+            ->selectRaw(
+                "CASE " .
+                "WHEN EXISTS (SELECT 1 FROM customer_ledger_payments AS child_payments " .
+                "WHERE child_payments.customer_ledger_id = voucher_customer_ledgers.id " .
+                "AND child_payments.payment_date = voucher_entries.voucher_date " .
+                "AND child_payments.amount = voucher_entries.amount) THEN 'mfs' " .
+                "ELSE COALESCE(voucher_customer_ledgers.payment_method, voucher_sale_invoices.payment_method, " .
+                "CASE WHEN voucher_entries.expense_income_type IN ('CashAtBank', 'Bank Transaction') THEN 'bank' " .
+                "WHEN voucher_entries.expense_income_type IN ('MFS', 'MFS Transaction') THEN 'mfs' " .
+                "WHEN voucher_entries.expense_income_type = 'Cash' THEN 'cash' END) END as payment_method"
+            );
 
         $query = DB::query()->fromSub($employeeVouchers->unionAll($generalVouchers), 'combined_vouchers');
 
@@ -416,6 +549,252 @@ class CombinedVoucherReportController extends Controller
         }
 
         return $query;
+    }
+
+    private function reverseLinkedVoucher(VoucherEntry $voucher): ?array
+    {
+        $amountCents = $this->moneyToCents($voucher->amount);
+
+        if ($voucher->voucherable_type === CustomerLedger::class) {
+            if ($voucher->voucher_type !== 'credit') {
+                throw ValidationException::withMessages([
+                    'voucher_type' => 'A customer receipt can only be reversed from Credit to Debit.',
+                ]);
+            }
+
+            $ledger = CustomerLedger::query()->lockForUpdate()->findOrFail($voucher->voucherable_id);
+            $payment = CustomerLedgerPayment::query()
+                ->where('customer_ledger_id', $ledger->id)
+                ->whereDate('payment_date', $voucher->voucher_date)
+                ->where('amount', $voucher->amount)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->first();
+            $receivedCents = $this->moneyToCents($ledger->payment_amount);
+            $childPaymentsCents = $this->moneyToCents(
+                DB::table('customer_ledger_payments')->where('customer_ledger_id', $ledger->id)->sum('amount')
+            );
+
+            if (($payment && $receivedCents < $amountCents)
+                || (! $payment && $receivedCents - $childPaymentsCents < $amountCents)) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The linked customer payment could not be matched to its ledger history.',
+                ]);
+            }
+
+            $source = $payment
+                ? 'customer_installment'
+                : ($ledger->entry_type === 'sale' ? 'customer_initial' : 'customer_payment');
+            $paymentSnapshot = $payment ? [
+                'payment_date' => $payment->payment_date->toDateString(),
+                'amount' => (string) $payment->amount,
+                'received_by' => $payment->received_by,
+                'notes' => $payment->notes,
+            ] : null;
+
+            $payment?->delete();
+            $dueCents = $this->moneyToCents($ledger->due_amount);
+            $ledger->update([
+                'payment_amount' => number_format(($receivedCents - $amountCents) / 100, 2, '.', ''),
+                'due_amount' => number_format(($dueCents + ($ledger->entry_type === 'sale' ? $amountCents : 0)) / 100, 2, '.', ''),
+            ]);
+
+            if ($source === 'customer_initial' && $ledger->sale_invoice_id) {
+                $invoice = SaleInvoice::query()->lockForUpdate()->findOrFail($ledger->sale_invoice_id);
+                $invoicePaidCents = $this->moneyToCents($invoice->amount_paid);
+                if ($invoicePaidCents < $amountCents) {
+                    throw ValidationException::withMessages([
+                        'amount' => 'The linked invoice payment could not be reversed safely.',
+                    ]);
+                }
+                $invoice->update([
+                    'amount_paid' => number_format(($invoicePaidCents - $amountCents) / 100, 2, '.', ''),
+                    'due_amount' => number_format(($this->moneyToCents($invoice->due_amount) + $amountCents) / 100, 2, '.', ''),
+                ]);
+            }
+
+            return ['source' => $source, 'payment' => $paymentSnapshot];
+        }
+
+        if ($voucher->voucherable_type === SaleInvoice::class) {
+            if ($voucher->voucher_type !== 'credit') {
+                throw ValidationException::withMessages([
+                    'voucher_type' => 'A sales receipt can only be reversed from Credit to Debit.',
+                ]);
+            }
+
+            $invoice = SaleInvoice::query()->lockForUpdate()->findOrFail($voucher->voucherable_id);
+            $paidCents = $this->moneyToCents($invoice->amount_paid);
+            if ($paidCents < $amountCents) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The linked invoice payment could not be reversed safely.',
+                ]);
+            }
+            $invoice->update([
+                'amount_paid' => number_format(($paidCents - $amountCents) / 100, 2, '.', ''),
+                'due_amount' => number_format(($this->moneyToCents($invoice->due_amount) + $amountCents) / 100, 2, '.', ''),
+            ]);
+
+            return ['source' => 'sale_invoice'];
+        }
+
+        if ($voucher->voucherable_type === Supplierledger::class) {
+            if ($voucher->voucher_type !== 'debit') {
+                throw ValidationException::withMessages([
+                    'voucher_type' => 'A supplier payment can only be reversed from Debit to Credit.',
+                ]);
+            }
+
+            $ledger = Supplierledger::query()->lockForUpdate()->findOrFail($voucher->voucherable_id);
+            if ($ledger->purchaseReturns()->exists()) {
+                throw ValidationException::withMessages([
+                    'voucher' => 'Supplier payment vouchers cannot be changed after a purchase return has been recorded.',
+                ]);
+            }
+            $payment = SupplierLedgerPayment::query()
+                ->where('supplierledger_id', $ledger->id)
+                ->whereDate('payment_date', $voucher->voucher_date)
+                ->where('amount', $voucher->amount)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->first();
+            $paidCents = $this->moneyToCents($ledger->payment);
+            $childPaymentsCents = $this->moneyToCents(
+                DB::table('supplier_ledger_payments')->where('supplierledger_id', $ledger->id)->sum('amount')
+            );
+
+            if (($payment && $paidCents < $amountCents)
+                || (! $payment && $paidCents - $childPaymentsCents < $amountCents)) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The linked supplier payment could not be matched to its ledger history.',
+                ]);
+            }
+
+            $paymentSnapshot = $payment ? [
+                'payment_date' => $payment->payment_date->toDateString(),
+                'amount' => (string) $payment->amount,
+                'created_by' => $payment->created_by,
+            ] : null;
+            $payment?->delete();
+            $ledger->update([
+                'payment' => number_format(($paidCents - $amountCents) / 100, 2, '.', ''),
+                'due' => number_format(($this->moneyToCents($ledger->due) + $amountCents) / 100, 2, '.', ''),
+            ]);
+
+            return [
+                'source' => $payment ? 'supplier_installment' : 'supplier_initial',
+                'payment' => $paymentSnapshot,
+            ];
+        }
+
+        return null;
+    }
+
+    private function restoreLinkedVoucher(VoucherEntry $voucher, array $reversalData, string $date): void
+    {
+        $amountCents = $this->moneyToCents($voucher->amount);
+        $source = $reversalData['source'] ?? null;
+
+        if (in_array($source, ['customer_initial', 'customer_installment', 'customer_payment'], true)) {
+            $ledger = CustomerLedger::query()->lockForUpdate()->findOrFail($voucher->voucherable_id);
+            $receivedCents = $this->moneyToCents($ledger->payment_amount);
+            $dueCents = $this->moneyToCents($ledger->due_amount);
+            if ($ledger->entry_type === 'sale' && $dueCents < $amountCents) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The customer ledger no longer has enough due to restore this payment.',
+                ]);
+            }
+
+            if ($source === 'customer_installment') {
+                $payment = $reversalData['payment'] ?? [];
+                $receiverId = isset($payment['received_by']) && User::query()->whereKey($payment['received_by'])->exists()
+                    ? $payment['received_by']
+                    : null;
+                CustomerLedgerPayment::create([
+                    'customer_ledger_id' => $ledger->id,
+                    'payment_date' => $date,
+                    'amount' => number_format($amountCents / 100, 2, '.', ''),
+                    'received_by' => $receiverId,
+                    'notes' => $payment['notes'] ?? null,
+                ]);
+            }
+
+            $ledger->update([
+                'payment_amount' => number_format(($receivedCents + $amountCents) / 100, 2, '.', ''),
+                'due_amount' => number_format(($dueCents - ($ledger->entry_type === 'sale' ? $amountCents : 0)) / 100, 2, '.', ''),
+            ]);
+
+            if ($source === 'customer_initial' && $ledger->sale_invoice_id) {
+                $invoice = SaleInvoice::query()->lockForUpdate()->findOrFail($ledger->sale_invoice_id);
+                $invoiceDueCents = $this->moneyToCents($invoice->due_amount);
+                if ($invoiceDueCents < $amountCents) {
+                    throw ValidationException::withMessages([
+                        'amount' => 'The linked invoice no longer has enough due to restore this payment.',
+                    ]);
+                }
+                $invoice->update([
+                    'amount_paid' => number_format(($this->moneyToCents($invoice->amount_paid) + $amountCents) / 100, 2, '.', ''),
+                    'due_amount' => number_format(($invoiceDueCents - $amountCents) / 100, 2, '.', ''),
+                ]);
+            }
+
+            return;
+        }
+
+        if ($source === 'sale_invoice') {
+            $invoice = SaleInvoice::query()->lockForUpdate()->findOrFail($voucher->voucherable_id);
+            $invoiceDueCents = $this->moneyToCents($invoice->due_amount);
+            if ($invoiceDueCents < $amountCents) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The linked invoice no longer has enough due to restore this payment.',
+                ]);
+            }
+            $invoice->update([
+                'amount_paid' => number_format(($this->moneyToCents($invoice->amount_paid) + $amountCents) / 100, 2, '.', ''),
+                'due_amount' => number_format(($invoiceDueCents - $amountCents) / 100, 2, '.', ''),
+            ]);
+
+            return;
+        }
+
+        if (in_array($source, ['supplier_initial', 'supplier_installment'], true)) {
+            $ledger = Supplierledger::query()->lockForUpdate()->findOrFail($voucher->voucherable_id);
+            if ($ledger->purchaseReturns()->exists()) {
+                throw ValidationException::withMessages([
+                    'voucher' => 'Supplier payment vouchers cannot be changed after a purchase return has been recorded.',
+                ]);
+            }
+            $dueCents = $this->moneyToCents($ledger->due);
+            if ($dueCents < $amountCents) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The supplier ledger no longer has enough due to restore this payment.',
+                ]);
+            }
+
+            if ($source === 'supplier_installment') {
+                $payment = $reversalData['payment'] ?? [];
+                $creatorId = isset($payment['created_by']) && User::query()->whereKey($payment['created_by'])->exists()
+                    ? $payment['created_by']
+                    : null;
+                SupplierLedgerPayment::create([
+                    'supplierledger_id' => $ledger->id,
+                    'payment_date' => $date,
+                    'amount' => number_format($amountCents / 100, 2, '.', ''),
+                    'created_by' => $creatorId,
+                ]);
+            }
+
+            $ledger->update([
+                'payment' => number_format(($this->moneyToCents($ledger->payment) + $amountCents) / 100, 2, '.', ''),
+                'due' => number_format(($dueCents - $amountCents) / 100, 2, '.', ''),
+            ]);
+
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'voucher_type' => 'The linked ledger history could not be restored safely.',
+        ]);
     }
 
     private function updateSupplierPayment(VoucherEntry $voucher, string $date, string $amount): void
@@ -535,6 +914,52 @@ class CombinedVoucherReportController extends Controller
 
         $ledger->update([
             'payment_amount' => number_format(($receivedCents - $oldCents + $newCents) / 100, 2, '.', ''),
+            'due_amount' => number_format(($dueCents + $oldCents - $newCents) / 100, 2, '.', ''),
+        ]);
+
+        if (! $payment && $ledger->entry_type === 'sale' && $ledger->sale_invoice_id) {
+            $invoice = SaleInvoice::query()->lockForUpdate()->findOrFail($ledger->sale_invoice_id);
+            $invoicePaidCents = $this->moneyToCents($invoice->amount_paid);
+            if ($invoicePaidCents < $oldCents) {
+                throw ValidationException::withMessages([
+                    'amount' => 'The linked invoice payment could not be updated safely.',
+                ]);
+            }
+            $invoiceDueCents = $this->moneyToCents($invoice->due_amount);
+            if ($newCents > $invoiceDueCents + $oldCents) {
+                throw ValidationException::withMessages([
+                    'amount' => 'Payment cannot be greater than the linked invoice due plus this payment.',
+                ]);
+            }
+            $invoice->update([
+                'amount_paid' => number_format(($invoicePaidCents - $oldCents + $newCents) / 100, 2, '.', ''),
+                'due_amount' => number_format(($invoiceDueCents + $oldCents - $newCents) / 100, 2, '.', ''),
+            ]);
+        }
+    }
+
+    private function updateSaleInvoicePayment(VoucherEntry $voucher, string $amount): void
+    {
+        $invoice = SaleInvoice::query()->lockForUpdate()->findOrFail($voucher->voucherable_id);
+        $oldCents = $this->moneyToCents($voucher->amount);
+        $newCents = $this->moneyToCents($amount);
+        $paidCents = $this->moneyToCents($invoice->amount_paid);
+        $dueCents = $this->moneyToCents($invoice->due_amount);
+
+        if ($newCents > $dueCents + $oldCents) {
+            throw ValidationException::withMessages([
+                'amount' => 'Payment cannot be greater than the linked invoice due plus this payment.',
+            ]);
+        }
+
+        if ($paidCents < $oldCents) {
+            throw ValidationException::withMessages([
+                'amount' => 'The linked invoice payment could not be updated safely.',
+            ]);
+        }
+
+        $invoice->update([
+            'amount_paid' => number_format(($paidCents - $oldCents + $newCents) / 100, 2, '.', ''),
             'due_amount' => number_format(($dueCents + $oldCents - $newCents) / 100, 2, '.', ''),
         ]);
     }

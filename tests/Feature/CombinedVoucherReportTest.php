@@ -371,6 +371,32 @@ test('combined report updates and deletes supplier-linked vouchers and ledger ba
         ->and((float) $voucher->fresh()->amount)->toBe(30.0);
 
     $this->actingAs($creator)
+        ->put(route('voucher-report.combined.update', ['category' => 'debit', 'voucherId' => $voucher->id]), [
+            'voucher_date' => $date,
+            'amount' => '30.00',
+            'voucher_type' => 'credit',
+        ])
+        ->assertRedirect(route('voucher-report.combined'));
+
+    expect($voucher->fresh()->voucher_type)->toBe('credit')
+        ->and((float) $ledger->fresh()->payment)->toBe(0.0)
+        ->and((float) $ledger->fresh()->due)->toBe(100.0)
+        ->and(SupplierLedgerPayment::query()->where('supplierledger_id', $ledger->id)->exists())->toBeFalse();
+
+    $this->actingAs($creator)
+        ->put(route('voucher-report.combined.update', ['category' => 'credit', 'voucherId' => $voucher->id]), [
+            'voucher_date' => $date,
+            'amount' => '30.00',
+            'voucher_type' => 'debit',
+        ])
+        ->assertRedirect(route('voucher-report.combined'));
+
+    expect($voucher->fresh()->voucher_type)->toBe('debit')
+        ->and((float) $ledger->fresh()->payment)->toBe(30.0)
+        ->and((float) $ledger->fresh()->due)->toBe(70.0)
+        ->and((float) SupplierLedgerPayment::query()->where('supplierledger_id', $ledger->id)->sole()->amount)->toBe(30.0);
+
+    $this->actingAs($creator)
         ->delete(route('voucher-report.combined.destroy', ['category' => 'debit', 'voucherId' => $voucher->id]))
         ->assertRedirect(route('voucher-report.combined'));
 
@@ -434,6 +460,34 @@ test('combined report updates and deletes customer-linked vouchers and ledger ba
         ->and((float) $ledger->fresh()->due_amount)->toBe(70.0)
         ->and((float) $payment->fresh()->amount)->toBe(30.0)
         ->and((float) $voucher->fresh()->amount)->toBe(30.0);
+
+    $this->actingAs($creator)
+        ->put(route('voucher-report.combined.update', ['category' => 'credit', 'voucherId' => $voucher->id]), [
+            'voucher_date' => $date,
+            'amount' => '30.00',
+            'voucher_type' => 'debit',
+        ])
+        ->assertRedirect(route('voucher-report.combined'));
+
+    expect($voucher->fresh()->voucher_type)->toBe('debit')
+        ->and((float) $ledger->fresh()->payment_amount)->toBe(0.0)
+        ->and((float) $ledger->fresh()->due_amount)->toBe(100.0)
+        ->and(CustomerLedgerPayment::query()->where('customer_ledger_id', $ledger->id)->exists())->toBeFalse();
+
+    $this->actingAs($creator)
+        ->put(route('voucher-report.combined.update', ['category' => 'debit', 'voucherId' => $voucher->id]), [
+            'voucher_date' => $date,
+            'amount' => '30.00',
+            'voucher_type' => 'credit',
+        ])
+        ->assertRedirect(route('voucher-report.combined'));
+
+    $restoredPayment = CustomerLedgerPayment::query()->where('customer_ledger_id', $ledger->id)->sole();
+    expect($voucher->fresh()->voucher_type)->toBe('credit')
+        ->and((float) $ledger->fresh()->payment_amount)->toBe(30.0)
+        ->and((float) $ledger->fresh()->due_amount)->toBe(70.0)
+        ->and((float) $restoredPayment->amount)->toBe(30.0)
+        ->and($restoredPayment->received_by)->toBe($creator->id);
 
     $this->actingAs($creator)
         ->delete(route('voucher-report.combined.destroy', ['category' => 'credit', 'voucherId' => $voucher->id]))
