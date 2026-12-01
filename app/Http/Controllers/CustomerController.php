@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Customer;
 use App\Models\CustomerLedger;
 use App\Models\CustomerLedgerPayment; // customer ledger-এর অতিরিক্ত payment history সংরক্ষণ করে।
+use App\Models\Organization;
 use App\Models\User;
 use App\Models\VoucherEntry;
 use Illuminate\Http\Request;
@@ -298,8 +299,9 @@ class CustomerController extends Controller
         $validated = $request->validate([ // payment form-এর input যাচাই।
             'payment_date' => 'required|date|before_or_equal:today', // ভবিষ্যতের payment date গ্রহণ করা হয় না।
             'amount' => 'required|numeric|min:0.01', // payment amount ধনাত্মক হতে হবে।
+            'payment_method' => 'required|in:cash,bank,mfs', // receipt-এর মাধ্যম নির্দিষ্ট হতে হবে।
             'received_by' => 'nullable|exists:users,id', // receiver ঐচ্ছিক কিন্তু valid user হতে হবে।
-            'notes' => 'nullable|string', // payment note ঐচ্ছিক।
+            'notes' => 'nullable|required_if:payment_method,bank|string', // Bank হলে Notes-এ check number বাধ্যতামূলক।
         ]);
 
         $customerId = DB::transaction(function () use ($validated, $id, $creator) { // child payment ও parent totals একই transaction-এ লেখে।
@@ -322,13 +324,14 @@ class CustomerController extends Controller
                 'customer_ledger_id' => $ledger->id, // parent sale ledger row।
                 'payment_date' => $validated['payment_date'], // received date।
                 'amount' => $amountCents / 100, // exact decimal amount।
+                'payment_method' => $validated['payment_method'], // এই receipt-এর payment channel।
                 'received_by' => $validated['received_by'] ?? null, // optional receiver user ID।
                 'notes' => $validated['notes'] ?? null, // payment-specific note।
             ]);
 
             VoucherEntry::createWithCode([
                 'voucher_type' => 'credit',
-                'expense_income_type' => $customer->name,
+                'expense_income_type' => VoucherEntry::salesPaymentHead($validated['payment_method']),
                 'voucher_date' => $validated['payment_date'],
                 'amount' => number_format($amountCents / 100, 2, '.', ''),
                 'reference' => $ledger->invoice_no,
@@ -373,6 +376,12 @@ class CustomerController extends Controller
             if ($ledger->entry_type !== 'sale') {
                 throw ValidationException::withMessages([
                     'amount' => 'Receipt history can only be edited for a sale.',
+                ]);
+            }
+
+            if ($payment->payment_method === 'bank' && blank($validated['notes'] ?? null)) {
+                throw ValidationException::withMessages([
+                    'notes' => 'A bank check number is required for this payment.',
                 ]);
             }
 
@@ -480,9 +489,10 @@ class CustomerController extends Controller
     public function ledgerInvoice($id)
     {
         $ledger = CustomerLedger::with(['customer', 'employee', 'receiver', 'payments.receiver'])->findOrFail($id); // invoice-এর সব customer/employee/payment তথ্য একবারে আনে।
+        $organization = Organization::query()->find(1); // customer invoice header-এর জন্য organization details আনে।
         $invoiceNumber = $ledger->invoice_no ?: 'CUS-' . str_pad((string) $ledger->id, 6, '0', STR_PAD_LEFT); // invoice number না থাকলে stable customer reference দেখায়।
 
-        return view('backend.customer.customerLedgerInvoice', compact('ledger', 'invoiceNumber')); // print invoice view-க்கு record-уудыг পাঠায়।
+        return view('backend.customer.customerLedgerInvoice', compact('ledger', 'invoiceNumber', 'organization')); // print invoice view-க்கு record-уудыг পাঠায়।
     }
 
     // মুদ্রার পরিমাণকে পূর্ণ পয়সায় রূপান্তর করে floating-point rounding সমস্যা এড়ায়।

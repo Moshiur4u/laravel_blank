@@ -181,7 +181,7 @@
                                             @endcan
                                             <select
                                                 class="form-select border-start-0 @error('supplier_id') is-invalid @enderror"
-                                                name="supplier_id" id="supplier_id">
+                                                name="supplier_id" id="supplier_id" required>
                                                 <option value="">Select Supplier</option>
                                                 @foreach ($suppliers as $supplier)
                                                     <option value="{{ $supplier->id }}"
@@ -208,7 +208,7 @@
                                             <input type="number" step="0.01" min="0" name="purchase_price"
                                                 id="purchase_price"
                                                 class="form-control border-start-0 @error('purchase_price') is-invalid @enderror"
-                                                placeholder="0.00" value="{{ old('purchase_price') }}">
+                                                placeholder="0.00" value="{{ old('purchase_price') }}" required>
                                         </div>
                                         @error('purchase_price')
                                             <div class="mt-1 text-danger small">
@@ -226,7 +226,7 @@
                                             <span class="input-group-text bg-light text-secondary border-end-0">৳</span>
                                             <input type="number" step="0.01" name="price" id="price"
                                                 class="form-control border-start-0 @error('price') is-invalid @enderror"
-                                                placeholder="0.00" value="{{ old('price') }}" required>
+                                                placeholder="0.00" value="{{ old('price') }}">
                                         </div>
                                         @error('price')
                                             <div class="mt-1 text-danger small">
@@ -317,7 +317,7 @@
                                             Purchase Date
                                         </label>
                                         <input type="date" name="purchase_date" id="purchase_date"
-                                            class="form-control" value="{{ old('purchase_date') }}">
+                                            class="form-control" value="{{ old('purchase_date') }}" required>
                                     </div>
 
                                     <!-- Manufacturing Date -->
@@ -729,7 +729,7 @@
                         }
 
                         const page = new DOMParser().parseFromString(await response.text(),
-                        'text/html');
+                            'text/html');
                         const form = page.getElementById(config.formId);
 
                         if (!form) {
@@ -741,7 +741,7 @@
                         form.querySelector('input:not([type="hidden"])')?.focus();
                     } catch (error) {
                         modalBody.innerHTML =
-                        '<div class="mb-0 alert alert-danger" role="alert"></div>';
+                            '<div class="mb-0 alert alert-danger" role="alert"></div>';
                         modalBody.querySelector('.alert').textContent = error.message;
                     }
                 });
@@ -785,7 +785,7 @@
                             if (config.showValidationSummary) {
                                 const summary = document.createElement('div');
                                 summary.className =
-                                'alert alert-danger quick-create-validation-summary';
+                                    'alert alert-danger quick-create-validation-summary';
                                 summary.setAttribute('role', 'alert');
                                 summary.textContent = Object.values(result.errors).flat().join(' ');
                                 form.prepend(summary);

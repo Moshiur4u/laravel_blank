@@ -251,7 +251,7 @@
                                             <th>No</th>
                                             <th>Date</th>
                                             <th>Invoice No.</th>
-                                            <th>Product</th>
+                                            <th class="supplier-ledger-product">Product</th>
                                             <th>QTY</th>
                                             <th>Unit Price</th>
                                             <th>Total</th>
@@ -262,6 +262,30 @@
                                     </thead>
                                     <tbody>
                                         @foreach ($ledgers as $key => $entry)
+                                            @php
+                                                $supplierPaymentHistory = $entry->payments
+                                                    ->map(function ($paymentRecord) {
+                                                        $method = match ($paymentRecord->payment_method) {
+                                                            'cash' => 'Cash',
+                                                            'bank' => 'Bank',
+                                                            'mfs' => 'MFS',
+                                                            default => 'N/A',
+                                                        };
+                                                        $details = [
+                                                            $paymentRecord->payment_date->format('d M Y'),
+                                                            '৳' . number_format((float) $paymentRecord->amount, 2),
+                                                            $method,
+                                                            $paymentRecord->createdBy->name ?? 'N/A',
+                                                        ];
+
+                                                        if ($paymentRecord->notes) {
+                                                            $details[] = $paymentRecord->notes;
+                                                        }
+
+                                                        return implode(' — ', $details);
+                                                    })
+                                                    ->implode(' | ');
+                                            @endphp
                                             <tr>
                                                 <td>{{ $key + 1 }}</td>
                                                 <td>{{ $entry->created_at->format('d M, Y') }}</td>
@@ -269,7 +293,8 @@
                                                     <span
                                                         class="badge bg-primary">{{ $entry->invoice_id ?? 'N/A' }}</span>
                                                 </td>
-                                                <td>
+                                                <td class="supplier-ledger-product">
+                                                    {{-- দীর্ঘ product name-কে একই লাইনে আটকে না রেখে পরের লাইনে ভাঙে। --}}
                                                     @if ($entry->product)
                                                         {{ $entry->product->display_name }}
                                                     @else
@@ -296,13 +321,18 @@
                                                         </details>
                                                     @endif
                                                     @if ($entry->payments->isNotEmpty())
-                                                        {{-- সংরক্ষিত payment date ও amount চাইলে details-এ খোলা যায়। --}}
+                                                        {{-- প্রতিটি receipt-এর payment date, channel ও note history-তে দেখা যায়। --}}
                                                         <details class="mt-1 small fw-normal">
                                                             <summary>Payment history ({{ $entry->payments->count() }})</summary>
                                                             @foreach ($entry->payments as $paymentRecord)
-                                                                <div class="text-nowrap">
+                                                                <div class="text-wrap">
                                                                     {{ $paymentRecord->payment_date->format('d M Y') }}:
                                                                     ৳{{ number_format((float) $paymentRecord->amount, 2) }}
+                                                                    ({{ $paymentRecord->payment_method === 'mfs' ? 'MFS' : ucfirst($paymentRecord->payment_method ?? 'N/A') }})
+                                                                    @if ($paymentRecord->notes)
+                                                                        — {{ $paymentRecord->payment_method === 'bank' ? 'Check' : 'Note' }}:
+                                                                        {{ $paymentRecord->notes }}
+                                                                    @endif
                                                                 </div>
                                                                 @can('Supplier.ledger.payment.edit')
                                                                     @if ($entry->purchaseReturns->isEmpty())
@@ -332,6 +362,17 @@
                                                                                     step="0.01"
                                                                                     value="{{ number_format((float) $paymentRecord->amount, 2, '.', '') }}"
                                                                                     required>
+                                                                                {{-- আগের channel অপরিবর্তিত রেখে শুধু তার check number বা note edit করা হয়। --}}
+                                                                                <div class="mb-2 small text-muted">
+                                                                                    Payment Method:
+                                                                                    <strong>{{ $paymentRecord->payment_method === 'mfs' ? 'MFS' : ucfirst($paymentRecord->payment_method ?? 'N/A') }}</strong>
+                                                                                </div>
+                                                                                <label class="form-label small"
+                                                                                    for="supplier_payment_notes_{{ $paymentRecord->id }}">{{ $paymentRecord->payment_method === 'bank' ? 'Bank Check Number' : 'Notes' }}</label>
+                                                                                <textarea name="notes"
+                                                                                    id="supplier_payment_notes_{{ $paymentRecord->id }}"
+                                                                                    class="mb-2 form-control form-control-sm"
+                                                                                    rows="2" {{ $paymentRecord->payment_method === 'bank' ? 'required' : '' }}>{{ $paymentRecord->notes }}</textarea>
                                                                                 <button type="submit"
                                                                                     class="btn btn-sm btn-primary w-100">Update Receipt</button>
                                                                             </form>
@@ -346,35 +387,27 @@
                                                 </td>
                                                 <td class="text-danger fw-bold">৳{{ number_format($entry->due, 2) }}</td>
                                                 <td>
-                                                    {{-- প্রতিটি entry-র জন্য date ও amount-সহ আলাদা payment যোগ করার form। --}}
+                                                    {{-- নির্বাচিত supplier ledger-এর তথ্য দিয়ে একটি reusable payment modal খোলে। --}}
                                                     @if ((float) $entry->due > 0 && $entry->purchaseReturns->isEmpty() && auth()->user()->can('Supplier.ledger.payment')) {{-- supplier payment-এর নতুন permission। --}}
-                                                        <details class="mb-1">
-                                                            <summary class="text-white btn btn-sm btn-success">
-                                                                <i class="bx bx-money me-1"></i>Payment
-                                                            </summary>
-                                                            <form action="{{ route('supplier.ledger.payments.store', $entry->id) }}"
-                                                                method="POST" class="p-2 mt-2 border rounded bg-light"
-                                                                style="min-width: 220px;">
-                                                                @csrf
-                                                                <label class="mb-1 form-label small"
-                                                                    for="payment_date_{{ $entry->id }}">Payment Date</label>
-                                                                <input type="date" name="payment_date"
-                                                                    id="payment_date_{{ $entry->id }}"
-                                                                    class="mb-2 form-control form-control-sm"
-                                                                    value="{{ old('payment_date', now()->toDateString()) }}"
-                                                                    max="{{ now()->toDateString() }}" required>
-                                                                <label class="mb-1 form-label small"
-                                                                    for="payment_amount_{{ $entry->id }}">Amount (৳)</label>
-                                                                <input type="number" name="amount"
-                                                                    id="payment_amount_{{ $entry->id }}"
-                                                                    class="mb-2 form-control form-control-sm"
-                                                                    min="0.01" max="{{ number_format((float) $entry->due, 2, '.', '') }}"
-                                                                    step="0.01" value="{{ old('amount') }}" required>
-                                                                <button type="submit" class="btn btn-sm btn-success w-100">
-                                                                    Save Payment
-                                                                </button>
-                                                            </form>
-                                                        </details>
+                                                        <button type="button" class="mb-1 btn btn-sm btn-success"
+                                                            data-bs-toggle="modal"
+                                                            data-bs-target="#supplierPaymentModal"
+                                                            data-payment-url="{{ route('supplier.ledger.payments.store', $entry->id) }}"
+                                                            data-supplier-name="{{ $supplier->name }}"
+                                                            data-supplier-email="{{ $supplier->email ?? 'N/A' }}"
+                                                            data-supplier-phone="{{ $supplier->phone ?? 'N/A' }}"
+                                                            data-supplier-address="{{ $supplier->address ?? 'N/A' }}"
+                                                            data-invoice-number="{{ $entry->invoice_id ?: 'SUP-' . str_pad((string) $entry->id, 6, '0', STR_PAD_LEFT) }}"
+                                                            data-invoice-date="{{ $entry->created_at->format('d M Y') }}"
+                                                            data-product="{{ $entry->product?->display_name ?? 'N/A' }}"
+                                                            data-quantity="{{ $entry->quantity ?? 0 }}"
+                                                            data-unit-price="{{ number_format((float) $entry->price, 2) }}"
+                                                            data-total="{{ number_format((float) $entry->total, 2) }}"
+                                                            data-paid="{{ number_format((float) $entry->payment, 2) }}"
+                                                            data-due="{{ number_format((float) $entry->due, 2, '.', '') }}"
+                                                            data-payment-history="{{ $supplierPaymentHistory ?: 'কোনো আগের payment নেই' }}">
+                                                            <i class="bx bx-money me-1" aria-hidden="true"></i>Payment
+                                                        </button>
                                                     @elseif ((float) $entry->due > 0 && $entry->purchaseReturns->isNotEmpty())
                                                         <div class="small text-muted">Payment disabled after return.</div>
                                                     @endif
@@ -417,8 +450,369 @@
                 </div>
             </div>
 
+            {{-- Supplier Ledger-এর Payment চাপলে নির্বাচিত supplier ও purchase-এর পূর্ণ তথ্য এই modal-এ দেখায়। --}}
+            <div class="modal fade supplier-payment-modal" id="supplierPaymentModal" tabindex="-1"
+                aria-labelledby="supplierPaymentModalLabel" aria-describedby="supplierPaymentModalDescription"
+                aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-xl">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <div class="d-flex align-items-center gap-3">
+                                <span class="supplier-payment-header-icon">
+                                    <i class="bx bx-wallet-alt" aria-hidden="true"></i>
+                                </span>
+                                <div>
+                                    <h5 class="mb-1 modal-title" id="supplierPaymentModalLabel">Supplier Payment</h5>
+                                    <p class="mb-0 small" id="supplierPaymentModalDescription">
+                                        Review supplier and purchase details before recording payment.
+                                    </p>
+                                </div>
+                            </div>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal"
+                                aria-label="Close"></button>
+                        </div>
+                        <form id="supplierPaymentForm" method="POST" action="">
+                            @csrf
+                            <div class="p-3 p-md-4 modal-body">
+                                <div class="mb-3 row g-3">
+                                    <div class="col-lg-5">
+                                        <section class="h-100 p-3 supplier-payment-panel">
+                                            <div class="mb-3 d-flex align-items-center gap-2">
+                                                <i class="bx bx-user-circle text-primary fs-4" aria-hidden="true"></i>
+                                                <h6 class="mb-0 fw-bold">Supplier Information</h6>
+                                            </div>
+                                            <div class="mb-3">
+                                                <div class="supplier-payment-label">Supplier</div>
+                                                <div class="supplier-payment-value" id="supplierPaymentSupplierName"></div>
+                                            </div>
+                                            <div class="row g-3">
+                                                <div class="col-sm-6">
+                                                    <div class="supplier-payment-label">Phone</div>
+                                                    <div class="supplier-payment-value" id="supplierPaymentSupplierPhone"></div>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    <div class="supplier-payment-label">Email</div>
+                                                    <div class="supplier-payment-value text-break" id="supplierPaymentSupplierEmail"></div>
+                                                </div>
+                                                <div class="col-12">
+                                                    <div class="supplier-payment-label">Address</div>
+                                                    <div class="supplier-payment-value" id="supplierPaymentSupplierAddress"></div>
+                                                </div>
+                                            </div>
+                                        </section>
+                                    </div>
+                                    <div class="col-lg-7">
+                                        <section class="h-100 p-3 supplier-payment-panel">
+                                            <div class="mb-3 d-flex align-items-center gap-2">
+                                                <i class="bx bx-receipt text-primary fs-4" aria-hidden="true"></i>
+                                                <h6 class="mb-0 fw-bold">Purchase Information</h6>
+                                            </div>
+                                            <div class="mb-3 row g-3">
+                                                <div class="col-sm-6">
+                                                    <div class="supplier-payment-label">Invoice</div>
+                                                    <div class="supplier-payment-value" id="supplierPaymentInvoiceNumber"></div>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    <div class="supplier-payment-label">Purchase Date</div>
+                                                    <div class="supplier-payment-value" id="supplierPaymentInvoiceDate"></div>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    <div class="supplier-payment-label">Product</div>
+                                                    <div class="supplier-payment-value" id="supplierPaymentProduct"></div>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    <div class="supplier-payment-label">Quantity</div>
+                                                    <div class="supplier-payment-value" id="supplierPaymentQuantity"></div>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    <div class="supplier-payment-label">Unit Purchase Price</div>
+                                                    <div class="supplier-payment-value" id="supplierPaymentUnitPrice"></div>
+                                                </div>
+                                            </div>
+                                            <div class="row g-2">
+                                                <div class="col-md-4">
+                                                    <div class="supplier-payment-summary">
+                                                        <div class="supplier-payment-label">Purchase Total</div>
+                                                        <div class="supplier-payment-amount" id="supplierPaymentTotal"></div>
+                                                    </div>
+                                                </div>
+                                                <div class="col-md-4">
+                                                    <div class="supplier-payment-summary">
+                                                        <div class="supplier-payment-label">Already Paid</div>
+                                                        <div class="supplier-payment-amount text-success" id="supplierPaymentPaid"></div>
+                                                    </div>
+                                                </div>
+                                                <div class="col-md-4">
+                                                    <div class="supplier-payment-summary supplier-payment-summary-due">
+                                                        <div class="supplier-payment-label">Current Due</div>
+                                                        <div class="supplier-payment-amount text-danger" id="supplierPaymentDue"></div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </section>
+                                    </div>
+                                </div>
+
+                                <div class="row g-3">
+                                    <div class="col-lg-5">
+                                        <section class="h-100 p-3 supplier-payment-panel">
+                                            <div class="mb-2 d-flex align-items-center gap-2">
+                                                <i class="bx bx-history text-primary fs-4" aria-hidden="true"></i>
+                                                <h6 class="mb-0 fw-bold">Payment History</h6>
+                                            </div>
+                                            <div id="supplierPaymentHistory" class="supplier-payment-history"></div>
+                                        </section>
+                                    </div>
+                                    <div class="col-lg-7">
+                                        <section class="p-3 supplier-payment-panel">
+                                            <div class="mb-3 d-flex align-items-center gap-2">
+                                                <i class="bx bx-credit-card text-primary fs-4" aria-hidden="true"></i>
+                                                <h6 class="mb-0 fw-bold">Payment Details</h6>
+                                            </div>
+                                            <div class="row g-3">
+                                                <div class="col-sm-6">
+                                                    <label for="supplierPaymentDate" class="form-label">Payment Date</label>
+                                                    <input type="date" name="payment_date" id="supplierPaymentDate"
+                                                        class="form-control" value="{{ old('payment_date', now()->toDateString()) }}"
+                                                        max="{{ now()->toDateString() }}" required>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    <label for="supplierPaymentAmount" class="form-label">Amount (৳)</label>
+                                                    <input type="number" name="amount" id="supplierPaymentAmount"
+                                                        class="form-control" min="0.01" step="0.01"
+                                                        value="{{ old('amount') }}" required>
+                                                    <div class="form-text">Cannot exceed the current due.</div>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    {{-- Cash, Bank বা MFS বাছাই করলে controller একই channel-এর debit voucher তৈরি করে। --}}
+                                                    <label for="supplierPaymentMethod" class="form-label">Payment Method</label>
+                                                    <select name="payment_method" id="supplierPaymentMethod"
+                                                        class="form-select" required>
+                                                        <option value="cash" @selected(old('payment_method', 'cash') === 'cash')>Cash</option>
+                                                        <option value="bank" @selected(old('payment_method') === 'bank')>Bank</option>
+                                                        <option value="mfs" @selected(old('payment_method') === 'mfs')>MFS</option>
+                                                    </select>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    <label for="supplierPaymentNotes" id="supplierPaymentNotesLabel"
+                                                        class="form-label">Notes</label>
+                                                    <textarea name="notes" id="supplierPaymentNotes" class="form-control"
+                                                        rows="2" placeholder="Payment note">{{ old('notes') }}</textarea>
+                                                </div>
+                                            </div>
+                                        </section>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                                <button type="submit" class="px-4 btn btn-success">
+                                    <i class="bx bx-check-circle me-1" aria-hidden="true"></i>Save Payment
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
+
+    <style>
+        #myTable th.supplier-ledger-product,
+        #myTable td.supplier-ledger-product {
+            width: 240px;
+            max-width: 240px;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        #supplierPaymentModal .modal-content {
+            overflow: hidden;
+            border: 0;
+            border-radius: 1rem;
+            box-shadow: 0 1.25rem 3rem rgba(15, 23, 42, .2);
+        }
+
+        #supplierPaymentModal #supplierPaymentForm {
+            display: flex;
+            flex: 1 1 auto;
+            flex-direction: column;
+            min-height: 0;
+        }
+
+        #supplierPaymentModal .modal-body {
+            min-height: 0;
+            overflow-y: auto;
+        }
+
+        #supplierPaymentModal .modal-footer {
+            flex-shrink: 0;
+            padding: 1rem 1.5rem;
+            background: #f8fafc;
+            border-top: 1px solid #edf1f6;
+        }
+
+        #supplierPaymentModal .modal-header {
+            padding: 1.25rem 1.5rem;
+            color: #fff;
+            background: linear-gradient(120deg, #0d6efd, #174ea6);
+            border: 0;
+        }
+
+        #supplierPaymentModal .modal-header .btn-close {
+            filter: brightness(0) invert(1);
+            opacity: .85;
+        }
+
+        #supplierPaymentModal .modal-header .btn-close:hover {
+            opacity: 1;
+        }
+
+        #supplierPaymentModal .supplier-payment-header-icon {
+            display: grid;
+            width: 2.75rem;
+            height: 2.75rem;
+            color: #fff;
+            font-size: 1.5rem;
+            background: rgba(255, 255, 255, .18);
+            border-radius: .85rem;
+            place-items: center;
+        }
+
+        #supplierPaymentModal .supplier-payment-panel {
+            background: #fff;
+            border: 1px solid #e8edf4;
+            border-radius: .85rem;
+        }
+
+        #supplierPaymentModal .supplier-payment-label {
+            margin-bottom: .2rem;
+            color: #718096;
+            font-size: .75rem;
+            font-weight: 600;
+            letter-spacing: .025em;
+            text-transform: uppercase;
+        }
+
+        #supplierPaymentModal .supplier-payment-value {
+            color: #243247;
+            font-size: .9rem;
+            font-weight: 600;
+            overflow-wrap: anywhere;
+        }
+
+        #supplierPaymentModal .supplier-payment-summary {
+            height: 100%;
+            padding: .7rem;
+            background: #f5f8fc;
+            border: 1px solid #e9eef5;
+            border-radius: .7rem;
+        }
+
+        #supplierPaymentModal .supplier-payment-summary-due {
+            background: #fff7ed;
+            border-color: #ffedd5;
+        }
+
+        #supplierPaymentModal .supplier-payment-amount {
+            color: #243247;
+            font-size: 1.05rem;
+            font-weight: 700;
+        }
+
+        #supplierPaymentModal .supplier-payment-history {
+            max-height: 12rem;
+            overflow-y: auto;
+            color: #58677c;
+            font-size: .875rem;
+            line-height: 1.6;
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;
+        }
+
+        @media (max-width: 575.98px) {
+            #supplierPaymentModal .modal-header {
+                padding: 1rem;
+            }
+
+            #supplierPaymentModal .modal-footer {
+                padding: .85rem 1rem;
+            }
+        }
+    </style>
+
+    {{-- Modal-এ নির্বাচিত Supplier Ledger-এর তথ্য বসিয়ে তার payment route-এ পাঠানো হয়। --}}
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const supplierPaymentModal = document.getElementById('supplierPaymentModal');
+            const supplierPaymentForm = document.getElementById('supplierPaymentForm');
+            if (!supplierPaymentModal || !supplierPaymentForm) {
+                return;
+            }
+
+            const paymentMethodInput = supplierPaymentModal.querySelector('#supplierPaymentMethod');
+            const paymentNotesInput = supplierPaymentModal.querySelector('#supplierPaymentNotes');
+            const paymentNotesLabel = supplierPaymentModal.querySelector('#supplierPaymentNotesLabel');
+            const updatePaymentNotesLabel = function() {
+                // Bank বাছলে Notes-কে check number হিসেবে চিহ্নিত ও বাধ্যতামূলক করে।
+                const isBankPayment = paymentMethodInput.value === 'bank';
+                paymentNotesLabel.textContent = isBankPayment ? 'Bank Check Number' : 'Notes';
+                paymentNotesInput.placeholder = isBankPayment ? 'Enter bank check number' : 'Payment note';
+                paymentNotesInput.required = isBankPayment;
+            };
+            paymentMethodInput.addEventListener('change', updatePaymentNotesLabel);
+            updatePaymentNotesLabel();
+
+            supplierPaymentModal.addEventListener('show.bs.modal', function(event) {
+                const trigger = event.relatedTarget;
+                if (!(trigger instanceof HTMLElement)) {
+                    console.error('Supplier Payment modal was opened without a ledger row button.');
+                    event.preventDefault();
+                    return;
+                }
+
+                const paymentUrl = trigger.dataset.paymentUrl;
+                if (!paymentUrl) {
+                    console.error('Supplier Payment modal button is missing its payment URL.');
+                    event.preventDefault();
+                    return;
+                }
+
+                supplierPaymentForm.action = paymentUrl;
+                supplierPaymentModal.querySelector('#supplierPaymentSupplierName').textContent =
+                    trigger.dataset.supplierName || 'N/A';
+                supplierPaymentModal.querySelector('#supplierPaymentSupplierEmail').textContent =
+                    trigger.dataset.supplierEmail || 'N/A';
+                supplierPaymentModal.querySelector('#supplierPaymentSupplierPhone').textContent =
+                    trigger.dataset.supplierPhone || 'N/A';
+                supplierPaymentModal.querySelector('#supplierPaymentSupplierAddress').textContent =
+                    trigger.dataset.supplierAddress || 'N/A';
+                supplierPaymentModal.querySelector('#supplierPaymentInvoiceNumber').textContent =
+                    trigger.dataset.invoiceNumber || 'N/A';
+                supplierPaymentModal.querySelector('#supplierPaymentInvoiceDate').textContent =
+                    trigger.dataset.invoiceDate || 'N/A';
+                supplierPaymentModal.querySelector('#supplierPaymentProduct').textContent =
+                    trigger.dataset.product || 'N/A';
+                supplierPaymentModal.querySelector('#supplierPaymentQuantity').textContent =
+                    trigger.dataset.quantity || '0';
+                supplierPaymentModal.querySelector('#supplierPaymentUnitPrice').textContent =
+                    '৳' + (trigger.dataset.unitPrice || '0.00');
+                supplierPaymentModal.querySelector('#supplierPaymentTotal').textContent =
+                    '৳' + (trigger.dataset.total || '0.00');
+                supplierPaymentModal.querySelector('#supplierPaymentPaid').textContent =
+                    '৳' + (trigger.dataset.paid || '0.00');
+                supplierPaymentModal.querySelector('#supplierPaymentDue').textContent =
+                    '৳' + (trigger.dataset.due || '0.00');
+                supplierPaymentModal.querySelector('#supplierPaymentHistory').textContent =
+                    trigger.dataset.paymentHistory || 'কোনো আগের payment নেই';
+
+                const amountInput = supplierPaymentModal.querySelector('#supplierPaymentAmount');
+                amountInput.max = trigger.dataset.due || '0.00';
+                amountInput.value = '';
+            });
+        });
+    </script>
 
     {{-- ============== JavaScript for auto-calculation ============== --}}
     <script>

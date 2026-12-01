@@ -79,22 +79,30 @@ class CombinedVoucherReportController extends Controller
             ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN 1 ELSE 0 END) as credit_voucher_count")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'employee' THEN amount ELSE 0 END) as employee_total")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' THEN amount ELSE 0 END) as debit_total")
+            ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN amount ELSE 0 END) as cash_debit_total")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN amount ELSE 0 END) as credit_total")
             ->first();
 
         $employeeTotal = (float) $totals->employee_total;
         $debitTotal = (float) $totals->debit_total;
+        // Bank/MFS debit cash হাতে না ধরে শুধু ঐ channel-এর balance কমায়।
+        $cashDebitTotal = (float) $totals->cash_debit_total;
         $creditTotal = (float) $totals->credit_total;
+        // credit যোগ হয়, debit বাদ যায়; count-এ উভয় ধরনের voucher থাকে।
         $bankMfsQuery = fn () => $reportQuery()
-            ->where('voucher_category', 'credit')
+            ->whereIn('voucher_category', ['debit', 'credit'])
             ->whereNotNull('payment_method')
             ->where('payment_method', '!=', 'cash');
         $bankMfsTotals = $bankMfsQuery()
             ->selectRaw('COUNT(*) as voucher_count')
-            ->selectRaw("SUM(CASE WHEN payment_method = 'bank' THEN amount ELSE 0 END) as cash_at_bank_total")
-            ->selectRaw("SUM(CASE WHEN payment_method != 'bank' THEN amount ELSE 0 END) as mfs_total")
+            ->selectRaw("SUM(CASE WHEN payment_method = 'bank' THEN 1 ELSE 0 END) as bank_voucher_count")
+            ->selectRaw("SUM(CASE WHEN payment_method != 'bank' THEN 1 ELSE 0 END) as mfs_voucher_count")
+            ->selectRaw("SUM(CASE WHEN payment_method = 'bank' THEN CASE WHEN voucher_category = 'debit' THEN -amount ELSE amount END ELSE 0 END) as cash_at_bank_total")
+            ->selectRaw("SUM(CASE WHEN payment_method != 'bank' THEN CASE WHEN voucher_category = 'debit' THEN -amount ELSE amount END ELSE 0 END) as mfs_total")
             ->first();
         $bankMfsVoucherCount = (int) $bankMfsTotals->voucher_count;
+        $bankVoucherCount = (int) $bankMfsTotals->bank_voucher_count;
+        $mfsVoucherCount = (int) $bankMfsTotals->mfs_voucher_count;
         $cashAtBankTotal = (float) $bankMfsTotals->cash_at_bank_total;
         $mfsTotal = (float) $bankMfsTotals->mfs_total;
         $bankMfsTotal = $cashAtBankTotal + $mfsTotal;
@@ -128,7 +136,11 @@ class CombinedVoucherReportController extends Controller
             'creditTotal' => $creditTotal,
             'bankMfsVoucherCount' => $bankMfsVoucherCount,
             'bankMfsTotal' => $bankMfsTotal,
-            'cashInHandTotal' => $creditTotal - ($employeeTotal + $debitTotal),
+            'bankVoucherCount' => $bankVoucherCount,
+            'mfsVoucherCount' => $mfsVoucherCount,
+            'cashAtBankTotal' => $cashAtBankTotal,
+            'mfsTotal' => $mfsTotal,
+            'cashInHandTotal' => $creditTotal - ($employeeTotal + $cashDebitTotal),
             'expenseTypes' => EmployeePaymentVoucher::EXPENSE_TYPES,
             'voucherTypes' => VoucherEntry::TYPES,
         ]);
@@ -398,14 +410,14 @@ class CombinedVoucherReportController extends Controller
             ->orderByDesc('voucher_code')
             ->cursor();
         $bankMfsTotals = $this->combinedVoucherQuery($startDate, $endDate, $voucherSearch, $createdBy)
-            ->where('voucher_category', 'credit')
+            ->whereIn('voucher_category', ['debit', 'credit'])
             ->whereNotNull('payment_method')
             ->where('payment_method', '!=', 'cash')
-            ->selectRaw("SUM(CASE WHEN payment_method = 'bank' THEN amount ELSE 0 END) as cash_at_bank_total")
-            ->selectRaw("SUM(CASE WHEN payment_method != 'bank' THEN amount ELSE 0 END) as mfs_total")
+            ->selectRaw("SUM(CASE WHEN payment_method = 'bank' THEN CASE WHEN voucher_category = 'debit' THEN -amount ELSE amount END ELSE 0 END) as cash_at_bank_total")
+            ->selectRaw("SUM(CASE WHEN payment_method != 'bank' THEN CASE WHEN voucher_category = 'debit' THEN -amount ELSE amount END ELSE 0 END) as mfs_total")
             ->first();
         $bankMfsVouchers = $this->combinedVoucherQuery($startDate, $endDate, $voucherSearch, $createdBy)
-            ->where('voucher_category', 'credit')
+            ->whereIn('voucher_category', ['debit', 'credit'])
             ->whereNotNull('payment_method')
             ->where('payment_method', '!=', 'cash')
             ->orderByDesc('report_date')
@@ -463,12 +475,16 @@ class CombinedVoucherReportController extends Controller
             $writeRow(['Date', 'Voucher No.', 'Category', 'Payment Method', 'Amount', 'Reference / Description']);
             foreach ($bankMfsVouchers as $voucher) {
                 $category = $voucher->payment_method === 'bank' ? 'Bank Transaction' : 'MFS Transaction';
+                // CashBook export-এ debit-কে negative দেখিয়ে Bank/MFS থেকে বাদ দেয়।
+                $signedAmount = $voucher->voucher_category === 'debit'
+                    ? -(float) $voucher->amount
+                    : (float) $voucher->amount;
                 $writeRow([
                     Carbon::parse($voucher->report_date)->format('Y-m-d'),
                     $voucher->voucher_code,
                     $category,
                     $voucher->payment_method,
-                    number_format((float) $voucher->amount, 2, '.', ''),
+                    number_format($signedAmount, 2, '.', ''),
                     $voucher->reference ?: $voucher->description,
                 ]);
             }
@@ -526,16 +542,23 @@ class CombinedVoucherReportController extends Controller
             ->addSelect('voucher_entries.description')
             ->addSelect('voucher_entries.voucherable_type')
             ->addSelect('voucher_entries.voucherable_id')
+            // Voucher head এবং পুরোনো receipt-এর method দিয়ে Bank/MFS card-এর channel নির্ধারণ করে।
             ->selectRaw(
                 "CASE " .
+                "WHEN voucher_entries.expense_income_type IN ('CashAtBank', 'Bank Transaction') THEN 'bank' " .
+                "WHEN voucher_entries.expense_income_type IN ('MFS', 'MFS Transaction') THEN 'mfs' " .
+                "WHEN voucher_entries.expense_income_type = 'Cash' THEN 'cash' " .
                 "WHEN EXISTS (SELECT 1 FROM customer_ledger_payments AS child_payments " .
                 "WHERE child_payments.customer_ledger_id = voucher_customer_ledgers.id " .
                 "AND child_payments.payment_date = voucher_entries.voucher_date " .
-                "AND child_payments.amount = voucher_entries.amount) THEN 'mfs' " .
-                "ELSE COALESCE(voucher_customer_ledgers.payment_method, voucher_sale_invoices.payment_method, " .
-                "CASE WHEN voucher_entries.expense_income_type IN ('CashAtBank', 'Bank Transaction') THEN 'bank' " .
-                "WHEN voucher_entries.expense_income_type IN ('MFS', 'MFS Transaction') THEN 'mfs' " .
-                "WHEN voucher_entries.expense_income_type = 'Cash' THEN 'cash' END) END as payment_method"
+                "AND child_payments.amount = voucher_entries.amount) THEN COALESCE((SELECT child_payments.payment_method " .
+                "FROM customer_ledger_payments AS child_payments " .
+                "WHERE child_payments.customer_ledger_id = voucher_customer_ledgers.id " .
+                "AND child_payments.payment_date = voucher_entries.voucher_date " .
+                "AND child_payments.amount = voucher_entries.amount " .
+                "ORDER BY child_payments.id LIMIT 1), 'mfs') " .
+                "ELSE COALESCE(voucher_customer_ledgers.payment_method, voucher_sale_invoices.payment_method) " .
+                "END as payment_method"
             );
 
         $query = DB::query()->fromSub($employeeVouchers->unionAll($generalVouchers), 'combined_vouchers');
@@ -588,6 +611,7 @@ class CombinedVoucherReportController extends Controller
             $paymentSnapshot = $payment ? [
                 'payment_date' => $payment->payment_date->toDateString(),
                 'amount' => (string) $payment->amount,
+                'payment_method' => $payment->payment_method,
                 'received_by' => $payment->received_by,
                 'notes' => $payment->notes,
             ] : null;
@@ -674,6 +698,8 @@ class CombinedVoucherReportController extends Controller
                 'payment_date' => $payment->payment_date->toDateString(),
                 'amount' => (string) $payment->amount,
                 'created_by' => $payment->created_by,
+                'payment_method' => $payment->payment_method,
+                'notes' => $payment->notes,
             ] : null;
             $payment?->delete();
             $ledger->update([
@@ -714,6 +740,7 @@ class CombinedVoucherReportController extends Controller
                     'customer_ledger_id' => $ledger->id,
                     'payment_date' => $date,
                     'amount' => number_format($amountCents / 100, 2, '.', ''),
+                    'payment_method' => $payment['payment_method'] ?? null,
                     'received_by' => $receiverId,
                     'notes' => $payment['notes'] ?? null,
                 ]);
@@ -780,6 +807,8 @@ class CombinedVoucherReportController extends Controller
                     'supplierledger_id' => $ledger->id,
                     'payment_date' => $date,
                     'amount' => number_format($amountCents / 100, 2, '.', ''),
+                    'payment_method' => $payment['payment_method'] ?? null,
+                    'notes' => $payment['notes'] ?? null,
                     'created_by' => $creatorId,
                 ]);
             }

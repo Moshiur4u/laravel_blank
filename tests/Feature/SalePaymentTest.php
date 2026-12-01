@@ -181,6 +181,9 @@ test('bank checkout creates a Bank Transaction voucher and the cashbook groups b
         ->assertOk()
         ->assertSee('Bank/MFS Summary')
         ->assertSee('Bank Transaction')
+        ->assertSee('Voucher Count: 1')
+        ->assertSee('৳40.00')
+        ->assertSee('৳100.00')
         ->assertSee('name="expense_income_type"', false)
         ->assertSee('name="voucher_type"', false)
         ->assertSee('data-voucher-row', false)
@@ -191,6 +194,10 @@ test('bank checkout creates a Bank Transaction voucher and the cashbook groups b
         ->assertSee('Transfer Clearing')
         ->assertViewHas('bankMfsVoucherCount', 2)
         ->assertViewHas('bankMfsTotal', 140.0)
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('mfsVoucherCount', 1)
+        ->assertViewHas('cashAtBankTotal', 40.0)
+        ->assertViewHas('mfsTotal', 100.0)
         ->assertViewHas('creditVoucherCount', 0)
         ->assertViewHas('creditTotal', 0.0)
         ->assertViewHas('cashInHandTotal', 0.0);
@@ -221,6 +228,10 @@ test('bank checkout creates a Bank Transaction voucher and the cashbook groups b
         ->assertSee('Transfer Clearing')
         ->assertViewHas('bankMfsVoucherCount', 2)
         ->assertViewHas('bankMfsTotal', 145.0)
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('mfsVoucherCount', 1)
+        ->assertViewHas('cashAtBankTotal', 45.0)
+        ->assertViewHas('mfsTotal', 100.0)
         ->assertViewHas('creditVoucherCount', 0)
         ->assertViewHas('creditTotal', 0.0);
 
@@ -261,8 +272,11 @@ test('bank checkout creates a Bank Transaction voucher and the cashbook groups b
         ->assertViewHas('debitTotal', 45.0)
         ->assertViewHas('creditVoucherCount', 0)
         ->assertViewHas('creditTotal', 0.0)
-        ->assertViewHas('bankMfsVoucherCount', 1)
-        ->assertViewHas('bankMfsTotal', 100.0);
+        ->assertViewHas('bankMfsVoucherCount', 2)
+        ->assertViewHas('bankMfsTotal', 55.0)
+        ->assertViewHas('cashAtBankTotal', -45.0)
+        ->assertViewHas('mfsTotal', 100.0)
+        ->assertViewHas('cashInHandTotal', 0.0);
 
     $employee->givePermissionTo(Permission::findOrCreate('Update_today_Invoice', 'web'));
     $this->actingAs($employee)
@@ -330,6 +344,49 @@ test('bank checkout creates a Bank Transaction voucher and the cashbook groups b
     expect($mfsVoucher->fresh()->voucher_type)->toBe('credit')
         ->and((float) $mfsInvoice->fresh()->amount_paid)->toBe(100.0)
         ->and((float) $mfsInvoice->fresh()->due_amount)->toBe(0.0);
+
+    $this->actingAs($employee)
+        ->get($reportUrl)
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('mfsVoucherCount', 1)
+        ->assertViewHas('cashAtBankTotal', 45.0)
+        ->assertViewHas('mfsTotal', 100.0);
+
+    $this->actingAs($employee)
+        ->put(route('voucher-report.combined.update', ['credit', $mfsVoucher->id]), [
+            'voucher_date' => today()->toDateString(),
+            'amount' => '100.00',
+            'voucher_type' => 'credit',
+            'expense_income_type' => 'Bank Transaction',
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ])
+        ->assertRedirect($reportUrl);
+
+    $this->actingAs($employee)
+        ->get($reportUrl)
+        ->assertViewHas('bankVoucherCount', 2)
+        ->assertViewHas('mfsVoucherCount', 0)
+        ->assertViewHas('cashAtBankTotal', 145.0)
+        ->assertViewHas('mfsTotal', 0.0);
+
+    $this->actingAs($employee)
+        ->put(route('voucher-report.combined.update', ['credit', $mfsVoucher->id]), [
+            'voucher_date' => today()->toDateString(),
+            'amount' => '100.00',
+            'voucher_type' => 'credit',
+            'expense_income_type' => 'MFS Transaction',
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ])
+        ->assertRedirect($reportUrl);
+
+    $this->actingAs($employee)
+        ->get($reportUrl)
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('mfsVoucherCount', 1)
+        ->assertViewHas('cashAtBankTotal', 45.0)
+        ->assertViewHas('mfsTotal', 100.0);
 });
 
 test('sales use entered unit prices for invoices and profit and calculate AIT', function () {

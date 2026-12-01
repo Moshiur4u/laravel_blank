@@ -142,7 +142,7 @@
                                 </div>
                             </div>
                         </div>
-                        {{-- Bank ও MFS voucher-এর সংখ্যা এবং মোট payment একই summary card-এ দেখায়। --}}
+                        {{-- Bank ও MFS voucher count দেখায়; amount-এ credit যোগ ও debit বাদ পড়ে। --}}
                         <div class="col-12 col-sm-6 col-xl">
                             <div class="border-0 card bg-light h-100">
                                 <div class="card-body">
@@ -150,15 +150,21 @@
                                     <div class="d-flex align-items-center justify-content-between">
                                         <div class="text-center flex-fill">
                                             <div class="text-muted">Bank</div>
+                                            <div class="small text-muted">
+                                                Voucher Count: {{ number_format($bankVoucherCount) }}
+                                            </div>
                                             <div class="fs-5 fw-bold text-primary">
-                                                {{ number_format($bankMfsVoucherCount) }}
+                                                ৳{{ number_format($cashAtBankTotal, 2) }}
                                             </div>
                                         </div>
                                         <div style="width:4px;height:60px;background:#0d6efd;"></div>
                                         <div class="text-center flex-fill">
                                             <div class="text-muted">MFS</div>
+                                            <div class="small text-muted">
+                                                Voucher Count: {{ number_format($mfsVoucherCount) }}
+                                            </div>
                                             <div class="fs-5 fw-bold text-success">
-                                                ৳{{ number_format($bankMfsTotal, 2) }}
+                                                ৳{{ number_format($mfsTotal, 2) }}
                                             </div>
                                         </div>
                                     </div>
@@ -244,10 +250,18 @@
                             <strong>Cash in Hand:</strong> {{-- cash in hand-এর label দেখায়। --}}
                             ৳{{ number_format($cashInHandTotal, 2) }} {{-- cash balance format করে দেখায়। --}}
                         </p> {{-- cash in hand-এর লাইন শেষ করে। --}}
-                        <p class="mb-3"> {{-- Bank/MFS voucher count ও payment total প্রিন্টে দেখায়। --}}
+                        <p class="mb-1"> {{-- Bank/MFS print summary-তে দুটির আলাদা হিসাবের শিরোনাম দেখায়। --}}
                             <strong>Bank/MFS Summary:</strong>
-                            {{ number_format($bankMfsVoucherCount) }} vouchers,
-                            Payment ৳{{ number_format($bankMfsTotal, 2) }}
+                        </p>
+                        <p class="mb-1"> {{-- Bank voucher-এর সংখ্যা ও amount প্রিন্টে দেখায়। --}}
+                            <strong>Bank:</strong>
+                            {{ number_format($bankVoucherCount) }} vouchers,
+                            Amount ৳{{ number_format($cashAtBankTotal, 2) }}
+                        </p>
+                        <p class="mb-3"> {{-- MFS voucher-এর সংখ্যা ও amount প্রিন্টে দেখায়। --}}
+                            <strong>MFS:</strong>
+                            {{ number_format($mfsVoucherCount) }} vouchers,
+                            Amount ৳{{ number_format($mfsTotal, 2) }}
                         </p>
                         <p class="mb-1"> {{-- employee voucher count আলাদা লাইনে দেখায়। --}}
                             <strong>Employee Vouchers:</strong> {{-- employee voucher summary label দেখায়। --}}

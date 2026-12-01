@@ -16,7 +16,22 @@
 
             <div class="border-0 shadow-sm card invoice-print-area">
                 <div class="p-4 card-body p-md-5">
-                    @include('backend.partials.organizationHeader')
+                    @if ($organization?->logo || $organization?->name || $organization?->address || $organization?->phone || $organization?->email)
+                        {{-- shared organization partial print-only; এই inline header screen ও print-এ দেখা যায়। --}}
+                        <div class="gap-3 pb-3 mb-4 d-flex align-items-center border-bottom invoice-organization">
+                            @if ($organization?->logo)
+                                <img src="{{ asset('uploads/organizations/' . $organization->logo) }}"
+                                    alt="{{ $organization->name ?: 'Organization logo' }}"
+                                    style="max-width: 90px; max-height: 65px; object-fit: contain;">
+                            @endif
+                            <div>
+                                @if ($organization?->name)<h4 class="mb-0 fw-bold text-dark">{{ $organization->name }}</h4>@endif
+                                @if ($organization?->address)<div class="small text-muted">{{ $organization->address }}</div>@endif
+                                @if ($organization?->phone)<div class="small text-muted">Phone: {{ $organization->phone }}</div>@endif
+                                @if ($organization?->email)<div class="small text-muted">Email: {{ $organization->email }}</div>@endif
+                            </div>
+                        </div>
+                    @endif
                     <div class="mb-4 row align-items-start">
                         <div class="col-7">
                             <h2 class="mb-1 text-primary fw-bold">Supplier Invoice</h2>
@@ -49,7 +64,7 @@
                             <thead class="table-light">
                                 <tr>
                                     <th>#</th>
-                                    <th>Product</th>
+                                    <th class="supplier-invoice-product">Product</th>
                                     <th class="text-end">Unit Purchase Price</th>
                                     <th class="text-center">Quantity</th>
                                     <th class="text-end">Amount</th>
@@ -59,7 +74,10 @@
                                 {{-- এই ইনভয়েসটি নির্বাচিত ledger row-র product ও amount-ই দেখায়। --}}
                                 <tr>
                                     <td>1</td>
-                                    <td>{{ $ledger->product->display_name ?? 'N/A' }}</td>
+                                    <td class="supplier-invoice-product">
+                                        {{-- লম্বা product name-কে invoice table-এর ভেতরে wrap করে। --}}
+                                        {{ $ledger->product->display_name ?? 'N/A' }}
+                                    </td>
                                     <td class="text-end">৳{{ number_format($ledger->price ?? 0, 2) }}</td>
                                     <td class="text-center">{{ $ledger->quantity ?? 0 }}</td>
                                     <td class="text-end">৳{{ number_format($ledger->total ?? 0, 2) }}</td>
@@ -68,7 +86,7 @@
                         </table>
                     </div>
 
-                    {{-- প্রতিটি তারিখভিত্তিক payment invoice-এ দেখিয়ে জমার পরিষ্কার হিসাব রাখা হয়। --}}
+                    {{-- প্রতিটি receipt-এর date, method, note ও amount প্রিন্টে দেখানো হয়। --}}
                     @if ($ledger->payments->isNotEmpty())
                         <div class="mt-4">
                             <h6 class="fw-bold">Payment History</h6>
@@ -77,6 +95,8 @@
                                     <tr>
                                         <th>Payment Date</th>
                                         <th>Paid By</th>
+                                        <th>Payment Method</th>
+                                        <th>Notes</th>
                                         <th class="text-end">Amount Paid</th>
                                     </tr>
                                 </thead>
@@ -85,6 +105,8 @@
                                         <tr>
                                             <td>{{ $paymentRecord->payment_date->format('d M Y') }}</td>
                                             <td>{{ $paymentRecord->createdBy->name ?? 'N/A' }}</td>
+                                            <td>{{ $paymentRecord->payment_method === 'mfs' ? 'MFS' : ucfirst($paymentRecord->payment_method ?? 'N/A') }}</td>
+                                            <td class="text-wrap">{{ $paymentRecord->notes ?? '—' }}</td>
                                             <td class="text-end">৳{{ number_format((float) $paymentRecord->amount, 2) }}</td>
                                         </tr>
                                     @endforeach
@@ -121,6 +143,15 @@
     </div>
 
     <style>
+        /* অনলাইন ও প্রিন্ট—দুই invoice table-এই product name নির্দিষ্ট প্রস্থে ভাঙে। */
+        .invoice-print-area .supplier-invoice-product {
+            width: 240px;
+            max-width: 240px;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
         /* প্রিন্টে ড্যাশবোর্ডের নেভিগেশন ও নিয়ন্ত্রণ লুকিয়ে শুধু ইনভয়েস রাখা হয়। */
         @media print {
             header,

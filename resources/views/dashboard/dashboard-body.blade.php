@@ -65,7 +65,8 @@
                 @endforeach
             </div>
 
-            <div class="mt-3 card radius-10">
+            {{-- <div class="mt-3 card radius-10" > --}}
+            <div class="mt-3 card radius-10 glass-card border-warning dashboard-metric-card w-100">
                 <div class="flex-wrap gap-2 card-header d-flex align-items-center justify-content-between">
                     <div>
                         <h6 class="mb-0">Profit Trend</h6>
@@ -89,7 +90,7 @@
             {{-- দুইটি আলাদা টেবিলে সর্বাধিক বিক্রিত পণ্য ও সর্বাধিক বিক্রয় করা কর্মী দেখানো হয়। --}}
             <div class="mt-1 row g-3">
                 <div class="col-12 col-xl-6">
-                    <div class="card radius-10 h-100">
+                    <div class="card radius-10 h-100 glass-card border-success dashboard-metric-card">
                         <div class="card-header">
                             <h6 class="mb-0">Top Selling Products <small class="text-muted">(All time by quantity)</small>
                             </h6>
@@ -139,7 +140,7 @@
                 </div>
 
                 <div class="col-12 col-xl-6">
-                    <div class="card radius-10 h-100">
+                    <div class="card radius-10 h-100 glass-card border-info dashboard-metric-card">
                         <div class="card-header">
                             <h6 class="mb-0">Top Sales Employees <small class="text-muted">(All time by sales
                                     amount)</small></h6>

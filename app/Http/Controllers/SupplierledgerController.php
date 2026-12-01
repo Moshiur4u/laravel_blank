@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\Organization;
 use App\Models\Supplier;
 use App\Models\SupplierLedgerPayment;
 use App\Models\Supplierledger;
@@ -19,7 +20,7 @@ class SupplierledgerController extends Controller
     public function index($supplier_id)
     {
         $supplier = Supplier::findOrFail($supplier_id);
-        $ledgers = Supplierledger::with(['product', 'payments', 'purchaseReturns'])
+        $ledgers = Supplierledger::with(['product', 'payments.createdBy', 'purchaseReturns'])
             ->where('supplier_id', $supplier_id)
             ->latest()
             ->get();
@@ -47,12 +48,13 @@ class SupplierledgerController extends Controller
     {
         // supplier, product ও payment history একসঙ্গে আনা হয়, যেন invoice view-তে query বারবার না চলে।
         $ledger = Supplierledger::with(['supplier', 'product', 'payments.createdBy'])->findOrFail($id);
+        $organization = Organization::query()->find(1); // supplier invoice header-এর জন্য organization details আনে।
 
         // invoice_id না থাকলে ledger ID দিয়ে স্থায়ী display number বানানো হয়, database-এ কিছু লেখা হয় না।
         $invoiceNumber = $ledger->invoice_id ?: 'SUP-' . str_pad((string) $ledger->id, 6, '0', STR_PAD_LEFT);
 
-        // invoice-এ শুধু পড়ার জন্য ledger ও তৈরি করা display number পাঠানো হয়।
-        return view('backend.Supplier.supplierInvoice', compact('ledger', 'invoiceNumber'));
+        // invoice view-তে ledger, invoice number ও organization details পাঠানো হয়।
+        return view('backend.Supplier.supplierInvoice', compact('ledger', 'invoiceNumber', 'organization'));
     }
 
     /**
@@ -114,7 +116,7 @@ class SupplierledgerController extends Controller
         $ledger = Supplierledger::findOrFail($id);
         $supplier = Supplier::findOrFail($ledger->supplier_id);
         $products = Product::all();
-        $ledgers = Supplierledger::with(['product', 'payments'])
+        $ledgers = Supplierledger::with(['product', 'payments.createdBy', 'purchaseReturns'])
             ->where('supplier_id', $ledger->supplier_id)
             ->latest()
             ->get();
@@ -191,6 +193,8 @@ class SupplierledgerController extends Controller
         $validated = $request->validate([
             'payment_date' => 'required|date|before_or_equal:today',
             'amount' => 'required|numeric|min:0.01',
+            'payment_method' => 'required|in:cash,bank,mfs',
+            'notes' => 'nullable|required_if:payment_method,bank|string',
         ]);
 
         // একই ledger-এ একযোগে payment এলে lock ব্যবহার করে due অতিক্রম করা ঠেকানো হয়।
@@ -218,12 +222,14 @@ class SupplierledgerController extends Controller
                 'supplierledger_id' => $ledger->id,
                 'payment_date' => $validated['payment_date'],
                 'amount' => number_format($amountInCents / 100, 2, '.', ''),
+                'payment_method' => $validated['payment_method'],
+                'notes' => $validated['notes'] ?? null,
                 'created_by' => $creator?->id,
             ]);
 
             VoucherEntry::createWithCode([
                 'voucher_type' => 'debit',
-                'expense_income_type' => 'Supplier Payment ('.$supplier->name.')',
+                'expense_income_type' => VoucherEntry::salesPaymentHead($validated['payment_method']),
                 'voucher_date' => $validated['payment_date'],
                 'amount' => number_format($amountInCents / 100, 2, '.', ''),
                 'reference' => $ledger->invoice_id,
@@ -258,6 +264,7 @@ class SupplierledgerController extends Controller
         $validated = $request->validate([
             'payment_date' => 'required|date|before_or_equal:today',
             'amount' => 'required|numeric|min:0.01',
+            'notes' => 'nullable|string',
         ]);
 
         $supplierId = DB::transaction(function () use ($validated, $paymentId) {
@@ -271,6 +278,12 @@ class SupplierledgerController extends Controller
             if ($newAmountCents > $dueCents + $oldAmountCents) {
                 throw ValidationException::withMessages([
                     'amount' => 'Payment cannot be greater than the current due plus this receipt.',
+                ]);
+            }
+
+            if ($payment->payment_method === 'bank' && blank($validated['notes'] ?? null)) {
+                throw ValidationException::withMessages([
+                    'notes' => 'A bank check number is required for this payment.',
                 ]);
             }
 
@@ -304,6 +317,7 @@ class SupplierledgerController extends Controller
             $payment->update([
                 'payment_date' => $validated['payment_date'],
                 'amount' => number_format($newAmountCents / 100, 2, '.', ''),
+                'notes' => $validated['notes'] ?? null,
             ]);
             $ledger->update([
                 'payment' => number_format(((int) round((float) $ledger->payment * 100) - $oldAmountCents + $newAmountCents) / 100, 2, '.', ''),

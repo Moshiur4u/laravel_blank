@@ -429,6 +429,29 @@
                                     </thead>
                                     <tbody>
                                         @forelse ($customer->ledgers as $ledgerIndex => $ledger)
+                                            @php
+                                                $receivePaymentProducts = $ledger->saleItems->isNotEmpty()
+                                                    ? $ledger->saleItems
+                                                        ->map(fn ($item) => ($item->product?->display_name ?? $item->product_name) . ' × ' . $item->quantity)
+                                                        ->implode(', ')
+                                                    : ($ledger->product_name ?? 'N/A');
+                                                $receivePaymentHistory = $ledger->payments
+                                                    ->map(function ($payment) {
+                                                        $details = [
+                                                            $payment->payment_date->format('d M Y'),
+                                                            '৳' . number_format((float) $payment->amount, 2),
+                                                            $payment->payment_method === 'mfs' ? 'MFS' : ucfirst($payment->payment_method ?? 'N/A'),
+                                                            $payment->receiver->name ?? 'N/A',
+                                                        ];
+
+                                                        if ($payment->notes) {
+                                                            $details[] = $payment->notes;
+                                                        }
+
+                                                        return implode(' — ', $details);
+                                                    })
+                                                    ->implode(' | ');
+                                            @endphp
                                             <tr>
                                                 <td>{{ $ledgerIndex + 1 }}</td>
                                                 <td>{{ $ledger->sale_date }}</td>
@@ -487,7 +510,8 @@
                                                                         <div class="py-1 small border-bottom">
                                                                             {{ $payment->payment_date->format('d M Y') }}:
                                                                             ৳{{ number_format((float) $payment->amount, 2) }}
-                                                                            ({{ $payment->receiver->name ?? 'N/A' }})
+                                                                            ({{ $payment->payment_method === 'mfs' ? 'MFS' : ucfirst($payment->payment_method ?? 'N/A') }},
+                                                                            {{ $payment->receiver->name ?? 'N/A' }})
                                                                             @if ($payment->notes)
                                                                                 <span class="text-muted">—
                                                                                     {{ $payment->notes }}</span>
@@ -540,9 +564,9 @@
                                                                                         @endforeach
                                                                                     </select>
                                                                                     <label class="form-label small"
-                                                                                        for="customer_payment_notes_{{ $payment->id }}">Notes</label>
+                                                                                        for="customer_payment_notes_{{ $payment->id }}">{{ $payment->payment_method === 'bank' ? 'Bank Check Number' : 'Notes' }}</label>
                                                                                     <textarea name="notes" id="customer_payment_notes_{{ $payment->id }}" class="mb-2 form-control form-control-sm"
-                                                                                        rows="2">{{ $payment->notes }}</textarea>
+                                                                                        rows="2" {{ $payment->payment_method === 'bank' ? 'required' : '' }}>{{ $payment->notes }}</textarea>
                                                                                     <button type="submit"
                                                                                         class="btn btn-sm btn-primary w-100">Update
                                                                                         Receipt</button>
@@ -555,40 +579,26 @@
                                                         @endif
                                                         @if ($ledger->entry_type === 'sale' && (float) $ledger->due_amount > 0)
                                                             @can('Customer.ledger.payment')
-                                                                <details class="w-100">
-                                                                    <summary class="btn btn-sm btn-outline-success">Receive
-                                                                        Payment</summary>
-                                                                    <form
-                                                                        action="{{ route('customer.ledger.payments.store', $ledger->id) }}"
-                                                                        method="POST" class="mt-2">
-                                                                        @csrf
-                                                                        <label class="form-label small">Payment Date</label>
-                                                                        <input type="date" name="payment_date"
-                                                                            class="mb-2 form-control form-control-sm"
-                                                                            value="{{ date('Y-m-d') }}"
-                                                                            max="{{ date('Y-m-d') }}" required>
-                                                                        <label class="form-label small">Amount (Due:
-                                                                            ৳{{ number_format($ledger->due_amount, 2) }})</label>
-                                                                        <input type="number" name="amount"
-                                                                            class="mb-2 form-control form-control-sm"
-                                                                            min="0.01"
-                                                                            max="{{ number_format((float) $ledger->due_amount, 2, '.', '') }}"
-                                                                            step="0.01" required>
-                                                                        <label class="form-label small">Received By</label>
-                                                                        <select name="received_by"
-                                                                            class="mb-2 form-select form-select-sm">
-                                                                            <option value="">Select receiver</option>
-                                                                            @foreach ($employees as $employee)
-                                                                                <option value="{{ $employee->id }}">
-                                                                                    {{ $employee->name }}</option>
-                                                                            @endforeach
-                                                                        </select>
-                                                                        <textarea name="notes" class="mb-2 form-control form-control-sm" rows="2" placeholder="Payment note"></textarea>
-                                                                        <button type="submit"
-                                                                            class="btn btn-sm btn-success w-100">Save
-                                                                            Payment</button>
-                                                                    </form>
-                                                                </details>
+                                                                {{-- নির্বাচিত invoice-এর তথ্য data attribute-এ দিয়ে একই modal-এ payment form খোলা হয়। --}}
+                                                                <button type="button" class="btn btn-sm btn-outline-success"
+                                                                    data-bs-toggle="modal"
+                                                                    data-bs-target="#receivePaymentModal"
+                                                                    data-payment-url="{{ route('customer.ledger.payments.store', $ledger->id) }}"
+                                                                    data-customer-name="{{ $customer->name }}"
+                                                                    data-customer-code="{{ $customer->customer_code ?? 'N/A' }}"
+                                                                    data-customer-phone="{{ $customer->phone ?? 'N/A' }}"
+                                                                    data-customer-email="{{ $customer->email ?? 'N/A' }}"
+                                                                    data-customer-address="{{ $customer->address ?? 'N/A' }}"
+                                                                    data-invoice-number="{{ $ledger->invoice_no ?: 'CUS-' . str_pad((string) $ledger->id, 6, '0', STR_PAD_LEFT) }}"
+                                                                    data-invoice-date="{{ $ledger->sale_date->format('d M Y') }}"
+                                                                    data-products="{{ $receivePaymentProducts }}"
+                                                                    data-total="{{ number_format((float) $ledger->total_amount, 2) }}"
+                                                                    data-received="{{ number_format((float) $ledger->payment_amount, 2) }}"
+                                                                    data-due="{{ number_format((float) $ledger->due_amount, 2, '.', '') }}"
+                                                                    data-payment-history="{{ $receivePaymentHistory ?: 'কোনো আগের payment নেই' }}">
+                                                                    <i class="bx bx-money me-1" aria-hidden="true"></i>Receive
+                                                                    Payment
+                                                                </button>
                                                             @endcan
                                                         @endif
                                                         <a href="{{ route('customer.ledger.invoice', $ledger->id) }}"
@@ -629,6 +639,173 @@
                         </div>
                     </div>
                 </div>
+
+                {{-- Receive Payment চাপলে নির্বাচিত customer, invoice, due ও payment history এই modal-এ দেখানো হয়। --}}
+                <div class="modal fade receive-payment-modal" id="receivePaymentModal" tabindex="-1"
+                    aria-labelledby="receivePaymentModalLabel" aria-describedby="receivePaymentModalDescription"
+                    aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-xl">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <div class="d-flex align-items-center gap-3">
+                                    <span class="receive-payment-header-icon">
+                                        <i class="bx bx-wallet-alt" aria-hidden="true"></i>
+                                    </span>
+                                    <div>
+                                        <h5 class="mb-1 modal-title" id="receivePaymentModalLabel">Receive Payment</h5>
+                                        <p class="mb-0 small" id="receivePaymentModalDescription">
+                                            Review invoice details and record a customer payment.
+                                        </p>
+                                    </div>
+                                </div>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal"
+                                    aria-label="Close"></button>
+                            </div>
+                            <form id="receivePaymentForm" method="POST" action="">
+                                @csrf
+                                <div class="p-3 p-md-4 modal-body">
+                                    <div class="mb-3 row g-3">
+                                        <div class="col-lg-5">
+                                            <section class="h-100 p-3 receive-payment-panel">
+                                                <div class="mb-3 d-flex align-items-center gap-2">
+                                                    <i class="bx bx-user-circle text-primary fs-4" aria-hidden="true"></i>
+                                                    <h6 class="mb-0 fw-bold">Customer Information</h6>
+                                                </div>
+                                                <div class="mb-3">
+                                                    <div class="receive-payment-label">Customer</div>
+                                                    <div class="receive-payment-value" id="receivePaymentCustomerName"></div>
+                                                </div>
+                                                <div class="row g-3">
+                                                    <div class="col-sm-6">
+                                                        <div class="receive-payment-label">Customer Code</div>
+                                                        <div class="receive-payment-value" id="receivePaymentCustomerCode"></div>
+                                                    </div>
+                                                    <div class="col-sm-6">
+                                                        <div class="receive-payment-label">Phone</div>
+                                                        <div class="receive-payment-value" id="receivePaymentCustomerPhone"></div>
+                                                    </div>
+                                                    <div class="col-12">
+                                                        <div class="receive-payment-label">Email</div>
+                                                        <div class="receive-payment-value text-break" id="receivePaymentCustomerEmail"></div>
+                                                    </div>
+                                                    <div class="col-12">
+                                                        <div class="receive-payment-label">Address</div>
+                                                        <div class="receive-payment-value" id="receivePaymentCustomerAddress"></div>
+                                                    </div>
+                                                </div>
+                                            </section>
+                                        </div>
+                                        <div class="col-lg-7">
+                                            <section class="h-100 p-3 receive-payment-panel">
+                                                <div class="mb-3 d-flex align-items-center gap-2">
+                                                    <i class="bx bx-receipt text-primary fs-4" aria-hidden="true"></i>
+                                                    <h6 class="mb-0 fw-bold">Invoice Information</h6>
+                                                </div>
+                                                <div class="mb-3 row g-3">
+                                                    <div class="col-sm-6">
+                                                        <div class="receive-payment-label">Invoice</div>
+                                                        <div class="receive-payment-value" id="receivePaymentInvoiceNumber"></div>
+                                                    </div>
+                                                    <div class="col-sm-6">
+                                                        <div class="receive-payment-label">Invoice Date</div>
+                                                        <div class="receive-payment-value" id="receivePaymentInvoiceDate"></div>
+                                                    </div>
+                                                    <div class="col-12">
+                                                        <div class="receive-payment-label">Product(s)</div>
+                                                        <div class="receive-payment-value" id="receivePaymentProducts"></div>
+                                                    </div>
+                                                </div>
+                                                <div class="row g-2">
+                                                    <div class="col-md-4">
+                                                        <div class="receive-payment-summary">
+                                                            <div class="receive-payment-label">Invoice Total</div>
+                                                            <div class="receive-payment-amount" id="receivePaymentTotal"></div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="col-md-4">
+                                                        <div class="receive-payment-summary">
+                                                            <div class="receive-payment-label">Already Received</div>
+                                                            <div class="receive-payment-amount text-success" id="receivePaymentReceived"></div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="col-md-4">
+                                                        <div class="receive-payment-summary receive-payment-summary-due">
+                                                            <div class="receive-payment-label">Current Due</div>
+                                                            <div class="receive-payment-amount text-danger" id="receivePaymentDue"></div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </section>
+                                        </div>
+                                    </div>
+
+                                    <div class="row g-3">
+                                        <div class="col-lg-5">
+                                            <section class="h-100 p-3 receive-payment-panel">
+                                                <div class="mb-2 d-flex align-items-center gap-2">
+                                                    <i class="bx bx-history text-primary fs-4" aria-hidden="true"></i>
+                                                    <h6 class="mb-0 fw-bold">Payment History</h6>
+                                                </div>
+                                                <div id="receivePaymentHistory" class="receive-payment-history"></div>
+                                            </section>
+                                        </div>
+                                        <div class="col-lg-7">
+                                            <section class="p-3 receive-payment-panel">
+                                                <div class="mb-3 d-flex align-items-center gap-2">
+                                                    <i class="bx bx-credit-card text-primary fs-4" aria-hidden="true"></i>
+                                                    <h6 class="mb-0 fw-bold">Payment Details</h6>
+                                                </div>
+                                                <div class="row g-3">
+                                                    <div class="col-sm-6">
+                                                        <label for="receivePaymentDate" class="form-label">Payment Date</label>
+                                                        <input type="date" name="payment_date" id="receivePaymentDate"
+                                                            class="form-control" value="{{ today()->toDateString() }}"
+                                                            max="{{ today()->toDateString() }}" required>
+                                                    </div>
+                                                    <div class="col-sm-6">
+                                                        <label for="receivePaymentAmount" class="form-label">Amount (৳)</label>
+                                                        <input type="number" name="amount" id="receivePaymentAmount"
+                                                            class="form-control" min="0.01" step="0.01" required>
+                                                        <div class="form-text">Cannot exceed the current due.</div>
+                                                    </div>
+                                                    <div class="col-sm-6">
+                                                        {{-- Bank method নিলে Notes field-এ bank check number বাধ্যতামূলক হয়। --}}
+                                                        <label for="receivePaymentMethod" class="form-label">Amount Receive Method</label>
+                                                        <select name="payment_method" id="receivePaymentMethod" class="form-select" required>
+                                                            <option value="cash">Cash</option>
+                                                            <option value="bank">Bank</option>
+                                                            <option value="mfs">MFS</option>
+                                                        </select>
+                                                    </div>
+                                                    <div class="col-sm-6">
+                                                        <label for="receivePaymentReceiver" class="form-label">Received By</label>
+                                                        <select name="received_by" id="receivePaymentReceiver" class="form-select">
+                                                            <option value="">Select receiver</option>
+                                                            @foreach ($employees as $employee)
+                                                                <option value="{{ $employee->id }}">{{ $employee->name }}</option>
+                                                            @endforeach
+                                                        </select>
+                                                    </div>
+                                                    <div class="col-12">
+                                                        <label for="receivePaymentNotes" id="receivePaymentNotesLabel" class="form-label">Notes</label>
+                                                        <textarea name="notes" id="receivePaymentNotes" class="form-control" rows="2"
+                                                            placeholder="Payment note"></textarea>
+                                                    </div>
+                                                </div>
+                                            </section>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="modal-footer">
+                                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                                    <button type="submit" class="px-4 btn btn-success">
+                                        <i class="bx bx-check-circle me-1" aria-hidden="true"></i>Save Payment
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -640,9 +817,193 @@
             overflow-wrap: anywhere;
             word-break: break-word;
         }
+
+        #receivePaymentModal .modal-content {
+            overflow: hidden;
+            border: 0;
+            border-radius: 1rem;
+            box-shadow: 0 1.25rem 3rem rgba(15, 23, 42, .2);
+        }
+
+        #receivePaymentModal #receivePaymentForm {
+            display: flex;
+            flex: 1 1 auto;
+            flex-direction: column;
+            min-height: 0;
+        }
+
+        #receivePaymentModal .modal-body {
+            min-height: 0;
+            overflow-y: auto;
+        }
+
+        #receivePaymentModal .modal-footer {
+            flex-shrink: 0;
+        }
+
+        #receivePaymentModal .modal-header {
+            padding: 1.25rem 1.5rem;
+            color: #fff;
+            background: linear-gradient(120deg, #0d6efd, #174ea6);
+            border: 0;
+        }
+
+        #receivePaymentModal .modal-header .btn-close {
+            filter: brightness(0) invert(1);
+            opacity: .85;
+        }
+
+        #receivePaymentModal .modal-header .btn-close:hover {
+            opacity: 1;
+        }
+
+        #receivePaymentModal .receive-payment-header-icon {
+            display: grid;
+            width: 2.75rem;
+            height: 2.75rem;
+            color: #fff;
+            font-size: 1.5rem;
+            background: rgba(255, 255, 255, .18);
+            border-radius: .85rem;
+            place-items: center;
+        }
+
+        #receivePaymentModal .receive-payment-panel {
+            background: #fff;
+            border: 1px solid #e8edf4;
+            border-radius: .85rem;
+        }
+
+        #receivePaymentModal .receive-payment-label {
+            margin-bottom: .2rem;
+            color: #718096;
+            font-size: .75rem;
+            font-weight: 600;
+            letter-spacing: .025em;
+            text-transform: uppercase;
+        }
+
+        #receivePaymentModal .receive-payment-value {
+            color: #243247;
+            font-size: .9rem;
+            font-weight: 600;
+            overflow-wrap: anywhere;
+        }
+
+        #receivePaymentModal .receive-payment-summary {
+            height: 100%;
+            padding: .7rem;
+            background: #f5f8fc;
+            border: 1px solid #e9eef5;
+            border-radius: .7rem;
+        }
+
+        #receivePaymentModal .receive-payment-summary-due {
+            background: #fff7ed;
+            border-color: #ffedd5;
+        }
+
+        #receivePaymentModal .receive-payment-amount {
+            color: #243247;
+            font-size: 1.05rem;
+            font-weight: 700;
+        }
+
+        #receivePaymentModal .receive-payment-history {
+            max-height: 12rem;
+            overflow-y: auto;
+            color: #58677c;
+            font-size: .875rem;
+            line-height: 1.6;
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;
+        }
+
+        #receivePaymentModal .modal-footer {
+            padding: 1rem 1.5rem;
+            background: #f8fafc;
+            border-top: 1px solid #edf1f6;
+        }
+
+        @media (max-width: 575.98px) {
+            #receivePaymentModal .modal-header {
+                padding: 1rem;
+            }
+
+            #receivePaymentModal .modal-footer {
+                padding: .85rem 1rem;
+            }
+        }
     </style>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
+            // একই modal-এ click করা ledger row-এর তথ্য বসিয়ে ওই row-এর payment route-এ submit করে।
+            const receivePaymentModal = document.getElementById('receivePaymentModal');
+            const receivePaymentForm = document.getElementById('receivePaymentForm');
+            if (receivePaymentModal && receivePaymentForm) {
+                const paymentMethodInput = receivePaymentModal.querySelector('#receivePaymentMethod');
+                const paymentNotesInput = receivePaymentModal.querySelector('#receivePaymentNotes');
+                const paymentNotesLabel = receivePaymentModal.querySelector('#receivePaymentNotesLabel');
+                const updatePaymentNotesLabel = function() {
+                    // Bank বাছলে Notes-কে check number হিসেবে চিহ্নিত ও বাধ্যতামূলক করে।
+                    const isBankPayment = paymentMethodInput.value === 'bank';
+                    paymentNotesLabel.textContent = isBankPayment ? 'Bank Check Number' : 'Notes';
+                    paymentNotesInput.placeholder = isBankPayment ? 'Enter bank check number' : 'Payment note';
+                    paymentNotesInput.required = isBankPayment;
+                };
+                paymentMethodInput.addEventListener('change', updatePaymentNotesLabel);
+
+                receivePaymentModal.addEventListener('show.bs.modal', function(event) {
+                    const trigger = event.relatedTarget;
+                    if (!(trigger instanceof HTMLElement)) {
+                        console.error('Receive Payment modal was opened without a ledger row button.');
+                        event.preventDefault();
+                        return;
+                    }
+
+                    const paymentUrl = trigger.dataset.paymentUrl;
+                    if (!paymentUrl) {
+                        console.error('Receive Payment modal button is missing its payment URL.');
+                        event.preventDefault();
+                        return;
+                    }
+
+                    receivePaymentForm.action = paymentUrl;
+                    receivePaymentModal.querySelector('#receivePaymentCustomerName').textContent =
+                        trigger.dataset.customerName || 'N/A';
+                    receivePaymentModal.querySelector('#receivePaymentCustomerCode').textContent =
+                        trigger.dataset.customerCode || 'N/A';
+                    receivePaymentModal.querySelector('#receivePaymentCustomerPhone').textContent =
+                        trigger.dataset.customerPhone || 'N/A';
+                    receivePaymentModal.querySelector('#receivePaymentCustomerEmail').textContent =
+                        trigger.dataset.customerEmail || 'N/A';
+                    receivePaymentModal.querySelector('#receivePaymentCustomerAddress').textContent =
+                        trigger.dataset.customerAddress || 'N/A';
+                    receivePaymentModal.querySelector('#receivePaymentInvoiceNumber').textContent =
+                        trigger.dataset.invoiceNumber || 'N/A';
+                    receivePaymentModal.querySelector('#receivePaymentInvoiceDate').textContent =
+                        trigger.dataset.invoiceDate || 'N/A';
+                    receivePaymentModal.querySelector('#receivePaymentProducts').textContent =
+                        trigger.dataset.products || 'N/A';
+                    receivePaymentModal.querySelector('#receivePaymentTotal').textContent =
+                        '৳' + (trigger.dataset.total || '0.00');
+                    receivePaymentModal.querySelector('#receivePaymentReceived').textContent =
+                        '৳' + (trigger.dataset.received || '0.00');
+                    receivePaymentModal.querySelector('#receivePaymentDue').textContent =
+                        '৳' + (trigger.dataset.due || '0.00');
+                    receivePaymentModal.querySelector('#receivePaymentHistory').textContent =
+                        trigger.dataset.paymentHistory || 'কোনো আগের payment নেই';
+
+                    const amountInput = receivePaymentModal.querySelector('#receivePaymentAmount');
+                    amountInput.max = trigger.dataset.due || '0.00';
+                    amountInput.value = '';
+                    paymentMethodInput.value = 'cash';
+                    updatePaymentNotesLabel();
+                    receivePaymentModal.querySelector('#receivePaymentReceiver').value = '';
+                    receivePaymentModal.querySelector('#receivePaymentNotes').value = '';
+                });
+            }
+
             const entryType = document.getElementById('entry_type');
             if (!entryType) {
                 return;

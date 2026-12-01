@@ -11,6 +11,7 @@ class CustomerLedgerPayment extends Model
         'customer_ledger_id', // যে customer sale-এর due থেকে payment আদায় হয়েছে।
         'payment_date', // টাকা গ্রহণের তারিখ।
         'amount', // এই payment-এ পাওয়া টাকা।
+        'payment_method', // payment cash, bank নাকি MFS-এ পাওয়া হয়েছে।
         'received_by', // টাকা গ্রহণকারী ব্যবহারকারীর ID।
         'notes', // payment সম্পর্কে অতিরিক্ত তথ্য।
     ];

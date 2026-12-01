@@ -3,6 +3,7 @@
 use App\Models\Customer;
 use App\Models\CustomerLedger;
 use App\Models\CustomerLedgerPayment;
+use App\Models\Organization;
 use App\Models\User;
 use App\Models\VoucherEntry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -26,8 +27,15 @@ test('customer ledger records and edits sale payments while preventing overpayme
         'customer.ledger',
         'Customer.ledger.payment',
         'Customer.ledger.edit',
+        'voucher.report.view',
     ]); // ledger দেখা ও payment লেখার access দেয়; edit permission আলাদাভাবে যাচাই হয়।
     $customer = Customer::create(['name' => 'Ledger Test Customer', 'customer_type' => 'temporary', 'status' => 1]); // payment flow-এর customer তৈরি করে।
+    Organization::create([
+        'name' => 'Customer Invoice Organization',
+        'address' => 'Customer invoice test address',
+        'phone' => '01700000001',
+        'email' => 'customer-invoice@example.test',
+    ]); // invoice header-এ organization details দেখানোর fixture তৈরি করে।
 
     $this->actingAs($user)->post(route('customer.ledger.store'), [ // due sale entry তৈরি করে।
         'customer_id' => $customer->id, // entry-টিকে নির্দিষ্ট customer-এর সঙ্গে যুক্ত করে।
@@ -57,6 +65,8 @@ test('customer ledger records and edits sale payments while preventing overpayme
     $this->actingAs($user)->post(route('customer.ledger.payments.store', $ledger->id), [ // sale due-তে অতিরিক্ত payment নেয়।
         'payment_date' => now()->toDateString(), // payment date দেয়।
         'amount' => 20, // ২০ টাকা কিস্তি নেয়।
+        'payment_method' => 'bank', // receipt-টি Bank মাধ্যমে নেয়।
+        'notes' => 'CHK-20261201-001', // Bank receipt-এর check number রাখে।
     ])->assertRedirect(route('customer.ledger', $customer->id)); // payment শেষে ledger page-এ ফেরায়।
 
     expect((float) $ledger->fresh()->payment_amount)->toBe(50.0) // aggregate received ৫০ টাকা হয়।
@@ -64,6 +74,16 @@ test('customer ledger records and edits sale payments while preventing overpayme
         ->and(CustomerLedgerPayment::where('customer_ledger_id', $ledger->id)->count())->toBe(1); // payment history row সংরক্ষিত হয়।
 
     $payment = CustomerLedgerPayment::query()->where('customer_ledger_id', $ledger->id)->firstOrFail();
+    expect($payment->payment_method)->toBe('bank')
+        ->and($payment->notes)->toBe('CHK-20261201-001');
+    $this->assertDatabaseHas('voucher_entries', [
+        'voucher_type' => 'credit',
+        'expense_income_type' => 'Bank Transaction',
+        'amount' => '20.00',
+        'voucherable_type' => CustomerLedger::class,
+        'voucherable_id' => $ledger->id,
+    ]);
+
     $this->actingAs($user)->put(route('customer.ledger.payments.update', $payment->id), [
         'payment_date' => now()->toDateString(),
         'amount' => 25,
@@ -74,18 +94,44 @@ test('customer ledger records and edits sale payments while preventing overpayme
         'payment_date' => now()->toDateString(),
         'amount' => 25,
         'received_by' => $user->id,
-        'notes' => 'Updated receipt',
+        'notes' => 'CHK-UPDATED-001',
     ])->assertRedirect(route('customer.ledger', $customer->id));
     expect((float) $ledger->fresh()->payment_amount)->toBe(55.0)
         ->and((float) $ledger->fresh()->due_amount)->toBe(45.0)
         ->and((float) $payment->fresh()->amount)->toBe(25.0)
-        ->and($payment->fresh()->notes)->toBe('Updated receipt');
+        ->and($payment->fresh()->payment_method)->toBe('bank')
+        ->and($payment->fresh()->notes)->toBe('CHK-UPDATED-001');
+
+    $this->actingAs($user)->get(route('customer.ledger', $customer->id))
+        ->assertOk()
+        ->assertSee('data-bs-target="#receivePaymentModal"', false)
+        ->assertSee('data-payment-url="'.route('customer.ledger.payments.store', $ledger->id).'"', false)
+        ->assertSee('data-due="45.00"', false)
+        ->assertSee('receivePaymentModalLabel')
+        ->assertSee('Amount Receive Method')
+        ->assertSee('value="cash"', false)
+        ->assertSee('value="bank"', false)
+        ->assertSee('value="mfs"', false)
+        ->assertSee('Ledger Test Customer')
+        ->assertSee('Test Product')
+        ->assertSee('Payment History')
+        ->assertSee('Current Due');
+
     $this->assertDatabaseHas('voucher_entries', [
         'voucher_type' => 'credit',
-        'expense_income_type' => $customer->name,
+        'expense_income_type' => 'Bank Transaction',
         'amount' => '25.00',
         'created_by' => $user->id,
     ]);
+
+    $this->actingAs($user)
+        ->get(route('voucher-report.combined', [
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ]))
+        ->assertOk()
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('cashAtBankTotal', 25.0);
 
     $this->actingAs($user)->get(route('customer.ledger.edit', $ledger->id)) // edit permission-সহ edit form খোলে।
         ->assertOk() // edit page সফলভাবে render হয়।
@@ -102,7 +148,82 @@ test('customer ledger records and edits sale payments while preventing overpayme
     $this->actingAs($user)->get(route('customer.ledger.invoice', $ledger->id)) // sale invoice print view আনে।
         ->assertOk() // route access সফল হয়।
         ->assertSee('Payment History') // invoice-এ saved payment history দেখা যায়।
-        ->assertSee('Test Product'); // invoice-এ sale product দেখা যায়।
+        ->assertSee('Payment Method')
+        ->assertSee('Bank Check Number')
+        ->assertSee('CHK-UPDATED-001')
+        ->assertSee('Test Product') // invoice-এ sale product দেখা যায়।
+        ->assertSee('customer-invoice-product', false) // product column-এ text wrapping class আছে।
+        ->assertSee('customer-invoice-title', false) // invoice title ডান পাশের header column-এ আছে।
+        ->assertSee('customer-invoice-fit-column', false) // Unit Price, Quantity ও Amount কলাম কন্টেন্ট অনুযায়ী সঙ্কুচিত হয়।
+        ->assertSee('Customer Invoice Organization') // invoice header-এ organization name দেখা যায়।
+        ->assertSee('Customer invoice test address') // organization address দেখা যায়।
+        ->assertSee('01700000001') // organization phone দেখা যায়।
+        ->assertSee('customer-invoice@example.test'); // organization email দেখা যায়।
+});
+
+test('customer receipt methods create channel-specific vouchers and require a bank check number', function () {
+    $user = customerLedgerUserWithPermissions([
+        'customer.ledger',
+        'Customer.ledger.payment',
+        'voucher.report.view',
+    ]);
+    $customer = Customer::create([
+        'name' => 'Payment Method Customer',
+        'customer_type' => 'temporary',
+        'status' => 1,
+    ]);
+    $ledger = CustomerLedger::create([
+        'customer_id' => $customer->id,
+        'entry_type' => 'sale',
+        'sale_date' => today()->toDateString(),
+        'product_name' => 'Payment Method Product',
+        'quantity' => 1,
+        'unit_price' => 60,
+        'total_amount' => 60,
+        'payment_type' => 'due',
+        'payment_amount' => 0,
+        'due_amount' => 60,
+    ]);
+
+    $this->actingAs($user)->post(route('customer.ledger.payments.store', $ledger->id), [
+        'payment_date' => today()->toDateString(),
+        'amount' => 20,
+        'payment_method' => 'bank',
+    ])->assertSessionHasErrors('notes');
+    expect(CustomerLedgerPayment::query()->where('customer_ledger_id', $ledger->id)->count())->toBe(0);
+
+    foreach ([
+        ['method' => 'cash', 'amount' => 10, 'notes' => null, 'head' => 'Cash'],
+        ['method' => 'bank', 'amount' => 20, 'notes' => 'CHK-20261201-002', 'head' => 'Bank Transaction'],
+        ['method' => 'mfs', 'amount' => 30, 'notes' => null, 'head' => 'MFS Transaction'],
+    ] as $receipt) {
+        $this->actingAs($user)->post(route('customer.ledger.payments.store', $ledger->id), [
+            'payment_date' => today()->toDateString(),
+            'amount' => $receipt['amount'],
+            'payment_method' => $receipt['method'],
+            'notes' => $receipt['notes'],
+        ])->assertRedirect(route('customer.ledger', $customer->id));
+
+        $this->assertDatabaseHas('voucher_entries', [
+            'voucher_type' => 'credit',
+            'expense_income_type' => $receipt['head'],
+            'amount' => number_format((float) $receipt['amount'], 2, '.', ''),
+            'voucherable_type' => CustomerLedger::class,
+            'voucherable_id' => $ledger->id,
+        ]);
+    }
+
+    $this->actingAs($user)
+        ->get(route('voucher-report.combined', [
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ]))
+        ->assertOk()
+        ->assertViewHas('creditTotal', 10.0)
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('cashAtBankTotal', 20.0)
+        ->assertViewHas('mfsVoucherCount', 1)
+        ->assertViewHas('mfsTotal', 30.0);
 });
 
 test('customer ledger edits preserve payment totals and deleting a sale cascades its payment history', function () {

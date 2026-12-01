@@ -11,6 +11,8 @@ class SupplierLedgerPayment extends Model
         'supplierledger_id',
         'payment_date',
         'amount',
+        'payment_method',
+        'notes',
         'created_by',
     ];
 

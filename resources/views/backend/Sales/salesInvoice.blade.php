@@ -329,7 +329,7 @@
                             </div>
                         </div>
 
-                        {{-- Challan-এ মূল্য বাদ দিয়ে শুধু পণ্য, পরিমাণ ও unit দেখানো হয়। --}}
+                        {{-- Challan-এ মূল্য বাদ দিয়ে শুধু পণ্য, warranty, পরিমাণ ও unit দেখানো হয়। --}}
                         <div class="table-responsive">
                             <table class="table align-middle table-bordered">
                                 <thead>
@@ -345,7 +345,22 @@
                                         {{-- প্রতিটি sale item-এর product, অবশিষ্ট quantity এবং unit দেখানো হয়। --}}
                                         <tr>
                                             <td>{{ $key + 1 }}</td>
-                                            <td>{{ $item->display_product_name }}</td>
+                                            <td class="delivery-challan-product text-wrap">
+                                                {{ $item->display_product_name }}
+                                                @if ($item->warranty_cover)
+                                                    {{-- Warranty চালু থাকলে Invoice-এর মতো বছর, মাস ও Serial/MAC দেখানো হয়। --}}
+                                                    <div class="mt-1 small text-muted text-wrap">
+                                                        Warranty:
+                                                        @if ((int) $item->warranty_year > 0)
+                                                            {{ $item->warranty_year }} Year(s)
+                                                        @endif
+                                                        @if ((int) ($item->warranty_months ?? 0) > 0)
+                                                            {{ $item->warranty_months }} Month(s)
+                                                        @endif
+                                                        Serial/MAC: {{ $item->serial_mac }}
+                                                    </div>
+                                                @endif
+                                            </td>
                                             <td class="text-center">{{ $item->remaining_quantity }}</td>
                                             <td class="text-center">
                                                 {{ $item->product?->quantity_size ?: ($item->product?->stock_unit ?: 'Unit') }}
@@ -433,6 +448,12 @@
 
             .table-responsive {
                 overflow: visible !important;
+            }
+
+            /* Challan-এর Product কলামে বড় নাম বা Warranty তথ্য থাকলেও যেন print-এর বাইরে না যায়। */
+            .delivery-challan-product {
+                overflow-wrap: anywhere;
+                word-break: normal;
             }
 
             /* নির্দিষ্ট টেবিল প্রস্থ প্রিন্টে পণ্যের কলামগুলোকে সঠিক জায়গায় রাখে। */

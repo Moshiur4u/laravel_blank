@@ -16,24 +16,31 @@
 
             <div class="border-0 shadow-sm card invoice-print-area">
                 <div class="p-4 card-body p-md-5">
-                    @if ($organization?->logo || $organization?->name)
-                        <div class="d-flex align-items-center gap-3 mb-4 pb-3 border-bottom invoice-organization">
-                            @if ($organization?->logo)
-                                <img src="{{ asset('uploads/organizations/' . $organization->logo) }}"
-                                    alt="{{ $organization->name ?: 'Organization logo' }}"
-                                    style="max-width: 90px; max-height: 65px; object-fit: contain;">
+                    <div class="mb-4 pb-3 row align-items-center border-bottom">
+                        <div class="col-7">
+                            {{-- controller থেকে পাওয়া প্রতিষ্ঠানের যেকোনো তথ্য invoice-এর বাম পাশে দেখায়। --}}
+                            @if ($organization?->logo || $organization?->name || $organization?->address || $organization?->phone || $organization?->email)
+                                <div class="d-flex align-items-center gap-3 invoice-organization">
+                                    @if ($organization?->logo)
+                                        <img src="{{ asset('uploads/organizations/' . $organization->logo) }}"
+                                            alt="{{ $organization->name ?: 'Organization logo' }}"
+                                            style="max-width: 90px; max-height: 65px; object-fit: contain;">
+                                    @endif
+                                    <div>
+                                        <h4 class="mb-0 fw-bold text-dark">{{ $organization?->name }}</h4>
+                                        @if ($organization?->address)<div class="small text-muted">{{ $organization->address }}</div>@endif
+                                        @if ($organization?->phone)<div class="small text-muted">Phone: {{ $organization->phone }}</div>@endif
+                                        @if ($organization?->email)<div class="small text-muted">Email: {{ $organization->email }}</div>@endif
+                                    </div>
+                                </div>
                             @endif
-                            <div>
-                                <h4 class="mb-0 fw-bold text-dark">{{ $organization?->name }}</h4>
-                                @if ($organization?->address)<div class="small text-muted">{{ $organization->address }}</div>@endif
-                                @if ($organization?->phone)<div class="small text-muted">Phone: {{ $organization->phone }}</div>@endif
-                                @if ($organization?->email)<div class="small text-muted">Email: {{ $organization->email }}</div>@endif
-                            </div>
                         </div>
-                    @endif
+                        <div class="col-5 text-end customer-invoice-title">
+                            <h2 class="mb-1 text-primary fw-bold">{{ $ledger->entry_type === 'payment' ? 'Customer Payment Receipt' : 'Customer Invoice' }}</h2>
+                        </div>
+                    </div>
                     <div class="mb-4 row align-items-start">
                         <div class="col-7">
-                            <h2 class="mb-1 text-primary fw-bold">{{ $ledger->entry_type === 'payment' ? 'Customer Payment Receipt' : 'Customer Invoice' }}</h2>
                             <div class="text-muted">Reference: <strong>{{ $invoiceNumber }}</strong></div>
                             <div class="text-muted">Date: {{ $ledger->sale_date->format('d M Y') }}</div>
                         </div>
@@ -60,19 +67,22 @@
                                 <thead class="table-light">
                                     <tr>
                                         <th>#</th>
-                                        <th>Product</th>
-                                        <th class="text-end">Unit Price</th>
-                                        <th class="text-center">Quantity</th>
-                                        <th class="text-end">Amount</th>
+                                        <th class="customer-invoice-product">Product</th>
+                                        <th class="text-end customer-invoice-fit-column">Unit Price</th>
+                                        <th class="text-center customer-invoice-fit-column">Quantity</th>
+                                        <th class="text-end customer-invoice-fit-column">Amount</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     <tr>
                                         <td>1</td>
-                                        <td>{{ $ledger->product_name ?? 'N/A' }}</td>
-                                        <td class="text-end">৳{{ number_format((float) $ledger->unit_price, 2) }}</td>
-                                        <td class="text-center">{{ $ledger->quantity }}</td>
-                                        <td class="text-end">৳{{ number_format((float) $ledger->total_amount, 2) }}</td>
+                                        <td class="customer-invoice-product">
+                                            {{-- দীর্ঘ product name-কে invoice table-এর ভেতরে text-break করে। --}}
+                                            {{ $ledger->product_name ?? 'N/A' }}
+                                        </td>
+                                        <td class="text-end customer-invoice-fit-column">৳{{ number_format((float) $ledger->unit_price, 2) }}</td>
+                                        <td class="text-center customer-invoice-fit-column">{{ $ledger->quantity }}</td>
+                                        <td class="text-end customer-invoice-fit-column">৳{{ number_format((float) $ledger->total_amount, 2) }}</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -86,16 +96,20 @@
                                     <thead class="table-light">
                                         <tr>
                                             <th>Payment Date</th>
+                                            <th>Payment Method</th>
                                             <th>Received By</th>
                                             <th class="text-end">Amount Paid</th>
+                                            <th>Notes / Bank Check Number</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         @foreach ($ledger->payments as $payment)
                                             <tr>
                                                 <td>{{ $payment->payment_date->format('d M Y') }}</td>
+                                                <td>{{ $payment->payment_method === 'mfs' ? 'MFS' : ucfirst($payment->payment_method ?? 'N/A') }}</td>
                                                 <td>{{ $payment->receiver->name ?? 'N/A' }}</td>
                                                 <td class="text-end">৳{{ number_format((float) $payment->amount, 2) }}</td>
+                                                <td>{{ $payment->notes ?? '—' }}</td>
                                             </tr>
                                         @endforeach
                                     </tbody>
@@ -158,6 +172,21 @@
     </div>
 
     <style>
+        /* অনলাইন ও প্রিন্ট—দুই invoice table-এই লম্বা product name ভাঙে। */
+        .invoice-print-area .customer-invoice-product {
+            width: 240px;
+            max-width: 240px;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        /* Unit Price, Quantity ও Amount কলামকে কন্টেন্টের প্রয়োজনীয় প্রস্থে রাখে। */
+        .invoice-print-area .customer-invoice-fit-column {
+            width: 1%;
+            white-space: nowrap;
+        }
+
         /* প্রিন্টে ড্যাশবোর্ড navigation সরিয়ে শুধু customer invoice/receipt রাখা হয়। */
         @media print {
             header,

@@ -344,11 +344,13 @@ test('combined report updates and deletes supplier-linked vouchers and ledger ba
         'supplierledger_id' => $ledger->id,
         'payment_date' => $date,
         'amount' => '25.00',
+        'payment_method' => 'bank',
+        'notes' => 'CHK-COMBINED-001',
     ]);
     $voucher = VoucherEntry::create([
         'voucher_code' => 'DBV-COMBINED-SUPPLIER-001',
         'voucher_type' => 'debit',
-        'expense_income_type' => 'Supplier Payment (' . $supplier->name . ')',
+        'expense_income_type' => 'Bank Transaction',
         'voucher_date' => $date,
         'amount' => '25.00',
         'reference' => $ledger->invoice_id,
@@ -394,7 +396,9 @@ test('combined report updates and deletes supplier-linked vouchers and ledger ba
     expect($voucher->fresh()->voucher_type)->toBe('debit')
         ->and((float) $ledger->fresh()->payment)->toBe(30.0)
         ->and((float) $ledger->fresh()->due)->toBe(70.0)
-        ->and((float) SupplierLedgerPayment::query()->where('supplierledger_id', $ledger->id)->sole()->amount)->toBe(30.0);
+        ->and((float) SupplierLedgerPayment::query()->where('supplierledger_id', $ledger->id)->sole()->amount)->toBe(30.0)
+        ->and(SupplierLedgerPayment::query()->where('supplierledger_id', $ledger->id)->sole()->payment_method)->toBe('bank')
+        ->and(SupplierLedgerPayment::query()->where('supplierledger_id', $ledger->id)->sole()->notes)->toBe('CHK-COMBINED-001');
 
     $this->actingAs($creator)
         ->delete(route('voucher-report.combined.destroy', ['category' => 'debit', 'voucherId' => $voucher->id]))
@@ -434,12 +438,13 @@ test('combined report updates and deletes customer-linked vouchers and ledger ba
         'customer_ledger_id' => $ledger->id,
         'payment_date' => $date,
         'amount' => '25.00',
+        'payment_method' => 'bank',
         'received_by' => $creator->id,
     ]);
     $voucher = VoucherEntry::create([
         'voucher_code' => 'CRV-COMBINED-CUSTOMER-001',
         'voucher_type' => 'credit',
-        'expense_income_type' => $customer->name,
+        'expense_income_type' => 'Bank Transaction',
         'voucher_date' => $date,
         'amount' => '25.00',
         'reference' => $ledger->invoice_no,
@@ -487,6 +492,7 @@ test('combined report updates and deletes customer-linked vouchers and ledger ba
         ->and((float) $ledger->fresh()->payment_amount)->toBe(30.0)
         ->and((float) $ledger->fresh()->due_amount)->toBe(70.0)
         ->and((float) $restoredPayment->amount)->toBe(30.0)
+        ->and($restoredPayment->payment_method)->toBe('bank')
         ->and($restoredPayment->received_by)->toBe($creator->id);
 
     $this->actingAs($creator)
