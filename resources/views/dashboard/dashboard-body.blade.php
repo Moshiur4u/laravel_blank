@@ -41,8 +41,8 @@
 
                 @foreach ($cards as $metricKey => $card)
                     <div class="col d-flex ">
-                        <div
-                            class="border-4 card radius-10 border-start border-{{ $card['color'] }} dashboard-metric-card w-100">
+                        <div class="glass-card">
+                            {{-- class="border-4 card radius-10 border-start border-{{ $card['color'] }} dashboard-metric-card w-100"> --}}
                             <div class="text-center card-body d-flex flex-column justify-content-between">
                                 {{-- ড্যাশবোর্ড কার্ডের আইকন সেন্টারে স্থাপন করা হয়েছে --}}
                                 <div class="text-white widgets-icons-2 rounded-circle {{ $card['gradient'] }} mx-auto mb-2">

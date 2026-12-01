@@ -125,7 +125,6 @@
                             <div class="text-muted">Voucher entries</div>
                         </div>
                     </div>
-
                     <div class="mb-4 row g-3 print-summary print-summary-cards d-print-none"> {{-- summary card শুধু screen-এ দেখায়। --}}
                         <div class="col-12 col-sm-6 col-xl">
                             <div class="border-0 card bg-light h-100">
