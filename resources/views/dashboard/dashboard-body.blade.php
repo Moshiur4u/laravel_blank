@@ -2,7 +2,7 @@
 @section('content')
     <div class="page-wrapper">
         <div class="page-content">
-            {{-- Dashboard-এর পাঁচটি KPI-তে মাসিক, সাপ্তাহিক ও দৈনিক মোট দেখানো হয়। --}}
+            {{-- Dashboard-এর পাঁচটি KPI-তে মাসিক, সাপ্তাহিক ও দৈনিক মোট দেখানো হয়। --}}
             <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-5 g-3">
                 @php
                     $cards = [
@@ -40,7 +40,7 @@
                 @endphp
 
                 @foreach ($cards as $metricKey => $card)
-                    <div class="col d-flex">
+                    <div class="col d-flex ">
                         <div
                             class="border-4 card radius-10 border-start border-{{ $card['color'] }} dashboard-metric-card w-100">
                             <div class="text-center card-body d-flex flex-column justify-content-between">
@@ -113,7 +113,8 @@
                                                 <td class="gap-2 d-flex align-items-center">
                                                     @if ($product->img_url)
                                                         <img src="{{ asset('uploads/products/' . $product->img_url) }}"
-                                                            alt="{{ $product->product_name }}{{ $product->quantity_size ? ' - ' . $product->quantity_size : '' }}" class="product-img-2">
+                                                            alt="{{ $product->product_name }}{{ $product->quantity_size ? ' - ' . $product->quantity_size : '' }}"
+                                                            class="product-img-2">
                                                     @endif
                                                     <span>{{ $product->product_name }}{{ $product->quantity_size ? ' - ' . $product->quantity_size : '' }}</span>
                                                 </td>

@@ -8,7 +8,7 @@
             <div class="flex-wrap gap-2 mb-3 d-flex align-items-center justify-content-between no-print">
                 <div>
                     <div class="breadcrumb-title pe-3">Reports</div>
-                    <h4 class="mt-2 mb-0">CashBook Report</h4> {{-- page breadcrumb-এ CashBook name দেখায়। --}}
+                    <h4 class="mt-2 mb-0">CashBook</h4> {{-- page breadcrumb-এ CashBook name দেখায়। --}}
                 </div>
                 <div class="gap-2 d-flex">
                     <a href="{{ route('dashboardbody') }}" class="btn btn-outline-secondary">
@@ -109,7 +109,7 @@
                     ])
                     <div class="mb-4 row align-items-start d-print-none">
                         <div class="col-7">
-                            <h2 class="mb-1 text-primary fw-bold d-print-none">CashBook Report</h2> {{-- report content-এ CashBook name দেখায়। --}}
+                            <h2 class="mb-1 text-secondary fw-bold d-print-none">Daily CashBook</h2> {{-- report content-এ CashBook name দেখায়। --}}
                             <div class="text-muted">
                                 Period:
                                 <strong>
@@ -130,11 +130,10 @@
                         <div class="col-12 col-sm-6 col-xl">
                             <div class="border-0 card bg-light h-100">
                                 <div class="card-body">
-                                    <div class="mb-2 text-muted">Cash Summary</div>
+                                    <div class="mb-2 text-center fw-bold text-secondary">Cash in Hand</div>
 
                                     <div class="d-flex align-items-center justify-content-between">
                                         <div class="text-center flex-fill">
-                                            <div class="mb-2 text-muted">inHand</div>
                                             <div
                                                 class="mb-2 fs-5 fw-bold {{ $cashInHandTotal >= 0 ? 'text-success' : 'text-danger' }}">
                                                 ৳{{ number_format($cashInHandTotal, 2) }}
@@ -144,10 +143,33 @@
                                 </div>
                             </div>
                         </div>
+                        {{-- Bank ও MFS voucher-এর সংখ্যা এবং মোট payment একই summary card-এ দেখায়। --}}
                         <div class="col-12 col-sm-6 col-xl">
                             <div class="border-0 card bg-light h-100">
                                 <div class="card-body">
-                                    <div class="mb-2 text-muted">Employee Voucher Summary</div>
+                                    <div class="mb-2 text-center fw-bold text-secondary">Cash at Bank/MFS</div>
+                                    <div class="d-flex align-items-center justify-content-between">
+                                        <div class="text-center flex-fill">
+                                            <div class="text-muted">Bank</div>
+                                            <div class="fs-5 fw-bold text-primary">
+                                                {{ number_format($bankMfsVoucherCount) }}
+                                            </div>
+                                        </div>
+                                        <div style="width:4px;height:60px;background:#0d6efd;"></div>
+                                        <div class="text-center flex-fill">
+                                            <div class="text-muted">MFS</div>
+                                            <div class="fs-5 fw-bold text-success">
+                                                ৳{{ number_format($bankMfsTotal, 2) }}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-12 col-sm-6 col-xl">
+                            <div class="border-0 card bg-light h-100">
+                                <div class="card-body">
+                                    <div class="mb-2 text-center fw-bold text-warning">Employee Payment</div>
 
                                     <div class="d-flex align-items-center justify-content-between">
                                         <!-- Right Column -->
@@ -167,34 +189,10 @@
                                 </div>
                             </div>
                         </div>
-                        {{-- Bank ও MFS voucher-এর সংখ্যা এবং মোট payment একই summary card-এ দেখায়। --}}
                         <div class="col-12 col-sm-6 col-xl">
                             <div class="border-0 card bg-light h-100">
                                 <div class="card-body">
-                                    <div class="mb-2 text-muted">Bank/MFS Summary</div>
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        <div class="text-center flex-fill">
-                                            <div class="small text-muted">Vouchers</div>
-                                            <div class="fs-5 fw-bold text-primary">
-                                                {{ number_format($bankMfsVoucherCount) }}
-                                            </div>
-                                        </div>
-                                        <div style="width:4px;height:60px;background:#0d6efd;"></div>
-                                        <div class="text-center flex-fill">
-                                            <div class="text-muted">Payment</div>
-                                            <div class="fs-5 fw-bold text-success">
-                                                ৳{{ number_format($bankMfsTotal, 2) }}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="col-12 col-sm-6 col-xl">
-                            <div class="border-0 card bg-light h-100">
-                                <div class="card-body">
-                                    <div class="mb-2 text-muted">Debit Voucher Summary</div>
+                                    <div class="mb-2 text-center fw-bold text-danger">Total Debit</div>
 
                                     <div class="d-flex align-items-center justify-content-between">
                                         <!-- Right Column -->
@@ -218,7 +216,7 @@
                         <div class="col-12 col-sm-6 col-xl">
                             <div class="border-0 card bg-light h-100">
                                 <div class="card-body">
-                                    <div class="mb-2 text-muted">Credit Voucher Summary</div>
+                                    <div class="mb-2 text-center fw-bold text-success">Total Credit</div>
 
                                     <div class="d-flex align-items-center justify-content-between">
                                         <!-- Right Column -->
@@ -294,7 +292,8 @@
                                             [\App\Models\ProductReturn::class, \App\Models\PurchaseReturn::class],
                                             true,
                                         );
-                                        $editFormId = 'voucher-edit-'.$voucher->voucher_category.'-'.$voucher->voucher_id;
+                                        $editFormId =
+                                            'voucher-edit-' . $voucher->voucher_category . '-' . $voucher->voucher_id;
                                     @endphp
                                     <tr data-voucher-row data-voucher-form-id="{{ $editFormId }}">
                                         <td>
@@ -308,7 +307,8 @@
                                                         <input type="hidden" name="from_date" value="{{ $startDate }}">
                                                         <input type="hidden" name="to_date" value="{{ $endDate }}">
                                                         <input type="hidden" name="voucher" value="{{ $voucherSearch }}">
-                                                        <input type="hidden" name="created_by" value="{{ $selectedCreator }}">
+                                                        <input type="hidden" name="created_by"
+                                                            value="{{ $selectedCreator }}">
                                                     </form>
                                                 @endcanany
                                             @endif
@@ -346,8 +346,7 @@
                                                         data-voucher-control data-voucher-type aria-label="Voucher Type"
                                                         required>
                                                         @foreach ($voucherTypes as $type => $label)
-                                                            <option value="{{ $type }}"
-                                                                @selected($voucher->voucher_category === $type)>
+                                                            <option value="{{ $type }}" @selected($voucher->voucher_category === $type)>
                                                                 {{ $label }}
                                                             </option>
                                                         @endforeach
@@ -413,8 +412,8 @@
                                                             value="{{ number_format((float) $voucher->amount, 2, '.', '') }}"
                                                             min="0.01" max="9999999999.99" step="0.01"
                                                             class="form-control form-control-sm d-none voucher-inline-control"
-                                                            data-voucher-control data-voucher-amount
-                                                            aria-label="Debit amount" required>
+                                                            data-voucher-control data-voucher-amount aria-label="Debit amount"
+                                                            required>
                                                     @endcanany
                                                 @endif
                                             </div>
@@ -434,8 +433,8 @@
                                                             value="{{ number_format((float) $voucher->amount, 2, '.', '') }}"
                                                             min="0.01" max="9999999999.99" step="0.01"
                                                             class="form-control form-control-sm d-none voucher-inline-control"
-                                                            data-voucher-control data-voucher-amount
-                                                            aria-label="Credit amount" required>
+                                                            data-voucher-control data-voucher-amount aria-label="Credit amount"
+                                                            required>
                                                     @endcanany
                                                 @endif
                                             </div>
@@ -450,19 +449,15 @@
                                                 @canany(['voucher.edit', 'reports.all_access'])
                                                     <input form="{{ $editFormId }}" type="text" name="reference"
                                                         maxlength="100" value="{{ $voucher->reference }}"
-                                                        class="form-control form-control-sm mb-1 d-none voucher-inline-control"
+                                                        class="mb-1 form-control form-control-sm d-none voucher-inline-control"
                                                         data-voucher-control aria-label="Reference">
                                                     @if ($isEmployeeVoucher)
                                                         <textarea form="{{ $editFormId }}" name="notes" maxlength="2000" rows="2"
-                                                            class="form-control form-control-sm d-none voucher-inline-control"
-                                                            data-voucher-control data-voucher-notes
+                                                            class="form-control form-control-sm d-none voucher-inline-control" data-voucher-control data-voucher-notes
                                                             aria-label="Notes">{{ $voucher->description }}</textarea>
                                                     @else
-                                                        <textarea form="{{ $editFormId }}" name="description" maxlength="2000"
-                                                            rows="2"
-                                                            class="form-control form-control-sm d-none voucher-inline-control"
-                                                            data-voucher-control
-                                                            aria-label="Description">{{ $voucher->description }}</textarea>
+                                                        <textarea form="{{ $editFormId }}" name="description" maxlength="2000" rows="2"
+                                                            class="form-control form-control-sm d-none voucher-inline-control" data-voucher-control aria-label="Description">{{ $voucher->description }}</textarea>
                                                     @endif
                                                 @endcanany
                                             @endif
@@ -471,12 +466,12 @@
                                             @if ($isReturnVoucher)
                                                 <span class="text-muted small">Managed by return</span>
                                             @else
-                                                <div class="d-flex flex-wrap gap-1 align-items-start">
+                                                <div class="flex-wrap gap-1 d-flex align-items-start">
                                                     @canany(['voucher.edit', 'reports.all_access'])
                                                         {{-- Edit চালু করলে একই row-এর data cell-এ input দেখা যায়। --}}
                                                         <button type="button" class="btn btn-sm btn-outline-primary"
                                                             data-voucher-edit>Edit</button>
-                                                        <div class="d-none d-flex gap-1 voucher-inline-actions"
+                                                        <div class="gap-1 d-none d-flex voucher-inline-actions"
                                                             data-voucher-actions>
                                                             <button type="submit" form="{{ $editFormId }}"
                                                                 class="btn btn-sm btn-primary">Save</button>
@@ -491,10 +486,14 @@
                                                             data-delete-message="Delete this voucher? If it is linked to a sale invoice, the invoice will be voided and its stock, ledger, and payment entries will be reversed.">
                                                             @csrf
                                                             @method('DELETE')
-                                                            <input type="hidden" name="from_date" value="{{ $startDate }}">
-                                                            <input type="hidden" name="to_date" value="{{ $endDate }}">
-                                                            <input type="hidden" name="voucher" value="{{ $voucherSearch }}">
-                                                            <input type="hidden" name="created_by" value="{{ $selectedCreator }}">
+                                                            <input type="hidden" name="from_date"
+                                                                value="{{ $startDate }}">
+                                                            <input type="hidden" name="to_date"
+                                                                value="{{ $endDate }}">
+                                                            <input type="hidden" name="voucher"
+                                                                value="{{ $voucherSearch }}">
+                                                            <input type="hidden" name="created_by"
+                                                                value="{{ $selectedCreator }}">
                                                             <button type="submit"
                                                                 class="btn btn-sm btn-outline-danger">Delete</button>
                                                         </form>
@@ -520,7 +519,8 @@
                     </div>
                     {{ $vouchers->links('pagination::bootstrap-5') }}
                     <div class="d-none d-print-block print-pagination-info"> {{-- প্রিন্টে voucher pagination-এর entry count দেখায়। --}}
-                        Showing {{ $vouchers->firstItem() ?? 0 }} to {{ $vouchers->lastItem() ?? 0 }} of {{ number_format($vouchers->total()) }} entries {{-- voucher-এর বর্তমান range ও মোট সংখ্যা দেখায়। --}}
+                        Showing {{ $vouchers->firstItem() ?? 0 }} to {{ $vouchers->lastItem() ?? 0 }} of
+                        {{ number_format($vouchers->total()) }} entries {{-- voucher-এর বর্তমান range ও মোট সংখ্যা দেখায়। --}}
                     </div> {{-- voucher entry count block শেষ করে। --}}
                 </div>
             </div>
@@ -528,8 +528,8 @@
     </div>
 
     <style>
-
         @media print {
+
             header,
             .topbar,
             .sidebar-wrapper,
