@@ -216,7 +216,8 @@
                                             {{-- ডান পাশে Debit voucher-এর সংখ্যা দেখায়। --}}
                                             <div class="text-center flex-fill">
                                                 <div class="small text-muted">Vouchers</div>
-                                                <div class="fs-5 fw-bold text-danger">{{ number_format($debitVoucherCount) }}
+                                                <div class="fs-5 fw-bold text-danger">
+                                                    {{ number_format($debitVoucherCount) }}
                                                 </div>
                                             </div>
                                             {{-- সংখ্যা ও debit amount-এর মাঝে divider দেখায়। --}}
@@ -251,7 +252,8 @@
                                             {{-- বাম পাশে Credit-এর মোট অঙ্ক দেখায়। --}}
                                             <div class="text-center flex-fill">
                                                 <div class="text-muted">Amount</div>
-                                                <div class="fs-5 fw-bold text-success">৳{{ number_format($creditTotal, 2) }}
+                                                <div class="fs-5 fw-bold text-success">
+                                                    ৳{{ number_format($creditTotal, 2) }}
                                                 </div>
                                             </div>
                                         </div>
@@ -309,8 +311,8 @@
                                 <tr>
                                     <th>Date</th>
                                     <th>Voucher No.</th>
-                                    <th>Voucher Type</th>
-                                    <th>Voucher Head</th>
+                                    <th>Type</th>
+                                    <th>Head</th>
                                     <th class="text-end">Debit</th>
                                     <th class="text-end">Credit</th>
                                     <th>Employee</th>
