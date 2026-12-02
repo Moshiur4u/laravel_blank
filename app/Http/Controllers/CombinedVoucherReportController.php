@@ -253,7 +253,15 @@ class CombinedVoucherReportController extends Controller
                     if ($voucher->voucherable_type === Supplierledger::class) {
                         $this->updateSupplierPayment($voucher, $validated['voucher_date'], $amount);
                     } elseif ($voucher->voucherable_type === CustomerLedger::class) {
-                        $this->updateCustomerPayment($voucher, $validated['voucher_date'], $amount);
+                        // voucher head বদলালে customer receipt history-র payment method-ও মিলিয়ে রাখে।
+                        $this->updateCustomerPayment(
+                            $voucher,
+                            $validated['voucher_date'],
+                            $amount,
+                            $this->paymentMethodForVoucherHead(
+                                $validated['expense_income_type'] ?? $voucher->expense_income_type
+                            )
+                        );
                     } elseif ($voucher->voucherable_type === SaleInvoice::class) {
                         $this->updateSaleInvoicePayment($voucher, $amount);
                     }
@@ -296,11 +304,15 @@ class CombinedVoucherReportController extends Controller
             $voucherSource = VoucherEntry::query()
                 ->where('voucher_type', $category)
                 ->findOrFail($voucherId);
+            // একই date/amount-এর initial voucher থাকলেও তার আগে থাকা voucher-টিকে invoice voucher হিসেবে চেনা হয়।
+            $isCustomerInstallment = $this->isCustomerInstallmentVoucher($voucherSource);
             $saleInvoiceId = match ($voucherSource->voucherable_type) {
                 SaleInvoice::class => $voucherSource->voucherable_id,
-                CustomerLedger::class => CustomerLedger::query()
-                    ->whereKey($voucherSource->voucherable_id)
-                    ->value('sale_invoice_id'),
+                CustomerLedger::class => $isCustomerInstallment
+                    ? null
+                    : CustomerLedger::query()
+                        ->whereKey($voucherSource->voucherable_id)
+                        ->value('sale_invoice_id'),
                 default => null,
             };
 
@@ -908,7 +920,23 @@ class CombinedVoucherReportController extends Controller
         ]);
     }
 
-    private function updateCustomerPayment(VoucherEntry $voucher, string $date, string $amount): void
+    // Bank/MFS/Cash voucher head-কে payment history-তে ব্যবহৃত সংক্ষিপ্ত method-এ রূপান্তর করে।
+    private function paymentMethodForVoucherHead(?string $voucherHead): ?string
+    {
+        return match ($voucherHead) {
+            'CashAtBank', 'Bank Transaction' => 'bank',
+            'MFS', 'MFS Transaction' => 'mfs',
+            'Cash' => 'cash',
+            default => null,
+        };
+    }
+
+    private function updateCustomerPayment(
+        VoucherEntry $voucher,
+        string $date,
+        string $amount,
+        ?string $paymentMethod = null
+    ): void
     {
         $ledger = CustomerLedger::query()->lockForUpdate()->findOrFail($voucher->voucherable_id);
         $payment = CustomerLedgerPayment::query()
@@ -931,20 +959,28 @@ class CombinedVoucherReportController extends Controller
         }
 
         if ($payment) {
-            $payment->update([
+            $paymentUpdates = [
                 'payment_date' => $date,
                 'amount' => $amount,
-            ]);
+            ];
+            if ($paymentMethod !== null) {
+                $paymentUpdates['payment_method'] = $paymentMethod;
+            }
+            $payment->update($paymentUpdates);
         } elseif ($receivedCents - $this->moneyToCents(DB::table('customer_ledger_payments')->where('customer_ledger_id', $ledger->id)->sum('amount')) < $oldCents) {
             throw ValidationException::withMessages([
                 'amount' => 'The linked customer payment could not be matched to its ledger history.',
             ]);
         }
 
-        $ledger->update([
+        $ledgerUpdates = [
             'payment_amount' => number_format(($receivedCents - $oldCents + $newCents) / 100, 2, '.', ''),
             'due_amount' => number_format(($dueCents + $oldCents - $newCents) / 100, 2, '.', ''),
-        ]);
+        ];
+        if (! $payment && $paymentMethod !== null) {
+            $ledgerUpdates['payment_method'] = $paymentMethod;
+        }
+        $ledger->update($ledgerUpdates);
 
         if (! $payment && $ledger->entry_type === 'sale' && $ledger->sale_invoice_id) {
             $invoice = SaleInvoice::query()->lockForUpdate()->findOrFail($ledger->sale_invoice_id);
@@ -960,10 +996,14 @@ class CombinedVoucherReportController extends Controller
                     'amount' => 'Payment cannot be greater than the linked invoice due plus this payment.',
                 ]);
             }
-            $invoice->update([
+            $invoiceUpdates = [
                 'amount_paid' => number_format(($invoicePaidCents - $oldCents + $newCents) / 100, 2, '.', ''),
                 'due_amount' => number_format(($invoiceDueCents + $oldCents - $newCents) / 100, 2, '.', ''),
-            ]);
+            ];
+            if ($paymentMethod !== null) {
+                $invoiceUpdates['payment_method'] = $paymentMethod;
+            }
+            $invoice->update($invoiceUpdates);
         }
     }
 
@@ -991,6 +1031,41 @@ class CombinedVoucherReportController extends Controller
             'amount_paid' => number_format(($paidCents - $oldCents + $newCents) / 100, 2, '.', ''),
             'due_amount' => number_format(($dueCents + $oldCents - $newCents) / 100, 2, '.', ''),
         ]);
+    }
+
+    // একই date ও amount-এর child payment-এর তুলনায় অতিরিক্ত প্রথম voucher-টি initial sale payment।
+    private function isCustomerInstallmentVoucher(VoucherEntry $voucher): bool
+    {
+        if ($voucher->voucherable_type !== CustomerLedger::class) {
+            return false;
+        }
+
+        if (($voucher->ledger_reversal_data['source'] ?? null) === 'customer_installment') {
+            return true;
+        }
+
+        $matchingPayments = CustomerLedgerPayment::query()
+            ->where('customer_ledger_id', $voucher->voucherable_id)
+            ->whereDate('payment_date', $voucher->voucher_date)
+            ->where('amount', $voucher->amount)
+            ->count();
+
+        if ($matchingPayments === 0) {
+            return false;
+        }
+
+        $matchingVouchers = VoucherEntry::query()
+            ->where('voucherable_type', CustomerLedger::class)
+            ->where('voucherable_id', $voucher->voucherable_id)
+            ->where('voucher_type', $voucher->voucher_type)
+            ->whereDate('voucher_date', $voucher->voucher_date)
+            ->where('amount', $voucher->amount)
+            ->orderBy('id')
+            ->pluck('id');
+        $voucherIndex = $matchingVouchers->search($voucher->id);
+        $initialVoucherCount = max($matchingVouchers->count() - $matchingPayments, 0);
+
+        return $voucherIndex !== false && $voucherIndex >= $initialVoucherCount;
     }
 
     private function deleteCustomerPayment(VoucherEntry $voucher): void

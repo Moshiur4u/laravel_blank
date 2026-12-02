@@ -91,6 +91,103 @@ test('combined voucher report can show a selected date range', function () {
         ->assertViewHas('debitTotal', 12.0);
 });
 
+test('combined voucher report hides voucher summaries when count and amount are zero', function () {
+    $creator = User::factory()->create(['email_verified_at' => now()]);
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $date = today()->toDateString();
+
+    // কোনো voucher তৈরি না করায় সব category-র count ও amount শূন্য থাকে।
+    $this->actingAs($creator)
+        ->get(route('voucher-report.combined', ['from_date' => $date, 'to_date' => $date]))
+        ->assertOk()
+        ->assertViewHas('employeeVoucherCount', 0)
+        ->assertViewHas('employeeTotal', 0.0)
+        ->assertViewHas('debitVoucherCount', 0)
+        ->assertViewHas('debitTotal', 0.0)
+        ->assertViewHas('creditVoucherCount', 0)
+        ->assertViewHas('creditTotal', 0.0)
+        ->assertViewHas('bankVoucherCount', 0)
+        ->assertViewHas('cashAtBankTotal', 0.0)
+        ->assertViewHas('mfsVoucherCount', 0)
+        ->assertViewHas('mfsTotal', 0.0)
+        ->assertDontSee('<div class="mb-2 text-center fw-bold text-warning">Employee Payment</div>', false)
+        ->assertDontSee('<div class="mb-2 text-center fw-bold text-danger">Total Debit</div>', false)
+        ->assertDontSee('<div class="mb-2 text-center fw-bold text-success">Total Credit</div>', false)
+        ->assertDontSee('<div class="mb-2 text-center fw-bold text-secondary">Cash at Bank/MFS</div>', false)
+        ->assertDontSee('<strong>Employee Vouchers:</strong>', false)
+        ->assertDontSee('<strong>Debit Vouchers:</strong>', false)
+        ->assertDontSee('<strong>Credit Vouchers:</strong>', false)
+        ->assertDontSee('<strong>Bank:</strong>', false)
+        ->assertDontSee('<strong>MFS:</strong>', false);
+});
+
+test('combined voucher report omits bank and mfs voucher counts', function () {
+    $creator = User::factory()->create(['email_verified_at' => now()]);
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $date = today()->toDateString();
+    VoucherEntry::create([
+        'voucher_code' => 'CRV-COMBINED-BANK-ONLY-001',
+        'voucher_type' => 'credit',
+        'expense_income_type' => 'Bank Transaction',
+        'voucher_date' => $date,
+        'amount' => '25.00',
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+    ]); // Bank-এ activity রেখে MFS-এর শূন্য summary-র অবস্থা তৈরি করে।
+
+    $response = $this->actingAs($creator)
+        ->get(route('voucher-report.combined', ['from_date' => $date, 'to_date' => $date]));
+
+    $response
+        ->assertOk()
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('mfsVoucherCount', 0)
+        ->assertViewHas('mfsTotal', 0.0)
+        ->assertSee('<strong>Bank:</strong>', false) // Bank-এ activity থাকায় Bank-এর amount দেখা যায়।
+        ->assertSee('Amount ৳25.00')
+        ->assertDontSee('Bank/MFS Summary:', false) // প্রিন্টে অতিরিক্ত section heading দেখায় না।
+        ->assertDontSee('Voucher Count:', false) // screen summary-তে channel count দেখায় না।
+        ->assertDontSee('<strong>MFS:</strong>', false) // MFS-এর count ও amount শূন্য হওয়ায় row-টি লুকানো থাকে।
+        ->assertDontSee('<div class="text-muted">MFS</div>', false); // screen card-এ MFS-এর শূন্য অংশও লুকানো থাকে।
+
+    $this->assertDoesNotMatchRegularExpression(
+        '/<strong>Bank:<\/strong>\s*\d+\s+vouchers,/',
+        $response->getContent()
+    ); // প্রিন্টে Bank-এর amount-এর আগে voucher count দেখায় না।
+});
+
+test('combined voucher report shows an active mfs amount without its voucher count', function () {
+    $creator = User::factory()->create(['email_verified_at' => now()]);
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $date = today()->toDateString();
+    VoucherEntry::create([
+        'voucher_code' => 'CRV-COMBINED-MFS-ONLY-001',
+        'voucher_type' => 'credit',
+        'expense_income_type' => 'MFS Transaction',
+        'voucher_date' => $date,
+        'amount' => '17.00',
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+    ]);
+
+    $response = $this->actingAs($creator)
+        ->get(route('voucher-report.combined', ['from_date' => $date, 'to_date' => $date]));
+
+    $response
+        ->assertOk()
+        ->assertViewHas('mfsVoucherCount', 1)
+        ->assertViewHas('mfsTotal', 17.0)
+        ->assertSee('<strong>MFS:</strong>', false)
+        ->assertSee('Amount ৳17.00')
+        ->assertDontSee('Bank/MFS Summary:', false)
+        ->assertDontSee('Voucher Count:', false);
+
+    $this->assertDoesNotMatchRegularExpression(
+        '/<strong>MFS:<\/strong>\s*\d+\s+vouchers,/',
+        $response->getContent()
+    ); // প্রিন্টে MFS-এর amount-এর আগে voucher count দেখায় না।
+});
+
 test('combined voucher report filters vouchers by voucher number and creator', function () {
     $creator = User::factory()->create(['name' => 'Voucher Creator']);
     $otherCreator = User::factory()->create(['name' => 'Other Creator']);
@@ -503,6 +600,172 @@ test('combined report updates and deletes customer-linked vouchers and ledger ba
         ->and((float) $ledger->fresh()->due_amount)->toBe(100.0)
         ->and(CustomerLedgerPayment::query()->where('customer_ledger_id', $ledger->id)->exists())->toBeFalse()
         ->and(VoucherEntry::query()->whereKey($voucher->id)->exists())->toBeFalse();
+});
+
+test('updating a customer voucher head refreshes its payment method on the ledger invoice', function () {
+    $creator = User::factory()->create(['email_verified_at' => now()]);
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.edit', 'web'));
+    $creator->givePermissionTo(Permission::findOrCreate('customer.ledger', 'web'));
+    $customer = Customer::create([
+        'name' => 'Voucher Method Customer',
+        'customer_type' => 'temporary',
+        'status' => 1,
+    ]);
+    $date = today()->toDateString();
+    $invoice = SaleInvoice::create([
+        'invoice_no' => 'INV-VOUCHER-METHOD-001',
+        'customer_id' => $customer->id,
+        'customer_name' => $customer->name,
+        'user_id' => $creator->id,
+        'invoice_date' => now(),
+        'subtotal' => 100,
+        'discount_amount' => 0,
+        'vat_amount' => 0,
+        'ait_amount' => 0,
+        'previous_due' => 0,
+        'total_amount' => 100,
+        'amount_paid' => 0,
+        'due_amount' => 100,
+    ]); // ledger invoice page-এ voucher-এর customer payment দেখানোর invoice তৈরি করে।
+    $ledger = CustomerLedger::create([
+        'customer_id' => $customer->id,
+        'sale_invoice_id' => $invoice->id,
+        'entry_type' => 'sale',
+        'sale_date' => $date,
+        'invoice_no' => $invoice->invoice_no,
+        'product_name' => 'Voucher method test product',
+        'quantity' => 1,
+        'unit_price' => 100,
+        'total_amount' => 100,
+        'payment_type' => 'due',
+        'payment_amount' => 20,
+        'due_amount' => 80,
+    ]); // customer ledger-এ কিস্তির paid ও due balance রাখে।
+    $payment = CustomerLedgerPayment::create([
+        'customer_ledger_id' => $ledger->id,
+        'payment_date' => $date,
+        'amount' => 20,
+        'payment_method' => 'bank',
+    ]); // invoice-এর Payment History-তে প্রাথমিকভাবে Bank method রাখে।
+    $voucher = VoucherEntry::create([
+        'voucher_code' => 'CRV-VOUCHER-METHOD-001',
+        'voucher_type' => 'credit',
+        'expense_income_type' => 'Bank Transaction',
+        'voucher_date' => $date,
+        'amount' => 20,
+        'reference' => $invoice->invoice_no,
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+        'voucherable_type' => CustomerLedger::class,
+        'voucherable_id' => $ledger->id,
+    ]); // Bank Transaction voucher-কে ledger payment-এর সঙ্গে যুক্ত করে।
+
+    $this->actingAs($creator)
+        ->put(route('voucher-report.combined.update', ['category' => 'credit', 'voucherId' => $voucher->id]), [
+            'voucher_date' => $date,
+            'amount' => 20,
+            'expense_income_type' => 'MFS Transaction',
+        ])
+        ->assertRedirect(route('voucher-report.combined'));
+
+    expect($voucher->fresh()->expense_income_type)->toBe('MFS Transaction')
+        ->and($payment->fresh()->payment_method)->toBe('mfs'); // voucher head বদলালে payment history-র method-ও বদলায়।
+
+    $this->actingAs($creator)
+        ->get(route('customer.ledger.invoice', $ledger->id))
+        ->assertOk()
+        ->assertSee('Payment Method')
+        ->assertSee('MFS'); // invoice-এ আপডেট করা payment method দেখায়।
+});
+
+test('deleting a customer installment voucher preserves its sale invoice and restores ledger due', function () {
+    $creator = User::factory()->create(['email_verified_at' => now()]);
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.delete', 'web'));
+    $creator->givePermissionTo(Permission::findOrCreate('customer.ledger', 'web'));
+    $creator->givePermissionTo(Permission::findOrCreate('Voide_anyday_Invoice', 'web')); // পুরোনো আচরণে এই permission invoice-টিও void করত।
+    $customer = Customer::create([
+        'name' => 'Installment Delete Customer',
+        'customer_type' => 'temporary',
+        'status' => 1,
+    ]);
+    $date = today()->toDateString();
+    $invoice = SaleInvoice::create([
+        'invoice_no' => 'INV-INSTALLMENT-DELETE-001',
+        'customer_id' => $customer->id,
+        'customer_name' => $customer->name,
+        'user_id' => $creator->id,
+        'invoice_date' => now(),
+        'subtotal' => 100,
+        'discount_amount' => 0,
+        'vat_amount' => 0,
+        'ait_amount' => 0,
+        'previous_due' => 0,
+        'total_amount' => 100,
+        'amount_paid' => 40,
+        'due_amount' => 60,
+    ]); // কিস্তির সঙ্গে যুক্ত invoice তৈরি করে, যা কিস্তি মুছলেও থাকবে।
+    $ledger = CustomerLedger::create([
+        'customer_id' => $customer->id,
+        'sale_invoice_id' => $invoice->id,
+        'entry_type' => 'sale',
+        'sale_date' => $date,
+        'invoice_no' => $invoice->invoice_no,
+        'product_name' => 'Installment test product',
+        'quantity' => 1,
+        'unit_price' => 100,
+        'total_amount' => 100,
+        'payment_type' => 'due',
+        'payment_amount' => 80,
+        'due_amount' => 20,
+    ]); // sale ledger-এ initial payment ও কিস্তিসহ aggregate balance রাখে।
+    $initialVoucher = VoucherEntry::create([
+        'voucher_code' => 'CRV-INSTALLMENT-INITIAL-001',
+        'voucher_type' => 'credit',
+        'expense_income_type' => 'Cash',
+        'voucher_date' => $date,
+        'amount' => 40,
+        'reference' => $invoice->invoice_no,
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+        'voucherable_type' => CustomerLedger::class,
+        'voucherable_id' => $ledger->id,
+    ]); // একই তারিখ ও অঙ্কের initial voucher আগে তৈরি করে; সেটি মুছে যাওয়া চলবে না।
+    $payment = CustomerLedgerPayment::create([
+        'customer_ledger_id' => $ledger->id,
+        'payment_date' => $date,
+        'amount' => 40,
+        'payment_method' => 'cash',
+    ]); // voucher-এর সঙ্গে মেলানোর customer installment history তৈরি করে।
+    $voucher = VoucherEntry::create([
+        'voucher_code' => 'CRV-INSTALLMENT-DELETE-001',
+        'voucher_type' => 'credit',
+        'expense_income_type' => 'Cash',
+        'voucher_date' => $date,
+        'amount' => 40,
+        'reference' => $invoice->invoice_no,
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+        'voucherable_type' => CustomerLedger::class,
+        'voucherable_id' => $ledger->id,
+    ]); // invoice-linked ledger-এর কিস্তি voucher তৈরি করে।
+
+    $this->actingAs($creator)
+        ->delete(route('voucher-report.combined.destroy', ['category' => 'credit', 'voucherId' => $voucher->id]))
+        ->assertRedirect(route('voucher-report.combined'))
+        ->assertSessionHas('success', 'Voucher deleted successfully.');
+
+    expect((float) $ledger->fresh()->payment_amount)->toBe(40.0) // মুছে দেওয়া কিস্তি paid total থেকে বাদ যায়; initial payment থাকে।
+        ->and((float) $ledger->fresh()->due_amount)->toBe(60.0) // কিস্তির অঙ্ক sale due-তে ফেরত যোগ হয়।
+        ->and(CustomerLedgerPayment::query()->whereKey($payment->id)->exists())->toBeFalse() // সংশ্লিষ্ট history row মুছে যায়।
+        ->and(VoucherEntry::query()->whereKey($voucher->id)->exists())->toBeFalse(); // সংশ্লিষ্ট voucher মুছে যায়।
+    $this->assertDatabaseHas('voucher_entries', ['id' => $initialVoucher->id]); // একই অঙ্কের initial payment voucher অক্ষত থাকে।
+    $this->assertDatabaseHas('sale_invoices', ['id' => $invoice->id]); // কিস্তি মুছলেও sale invoice অক্ষত থাকে।
+
+    $this->actingAs($creator)
+        ->get(route('customer.ledger.invoice', $ledger->id))
+        ->assertOk(); // invoice route-এ আর 404 হয় না।
 });
 
 test('deleting a sale invoice voucher from the combined report voids the invoice and restores stock', function () {

@@ -3,6 +3,14 @@
 @section('title', 'CashBook Report') {{-- browser tab-এ নতুন report name দেখায়। --}}
 
 @section('content')
+    @php
+        // কোনো voucher category-র count ও amount দুটোই শূন্য হলে তার summary আড়াল করে।
+        $showEmployeeSummary = $employeeVoucherCount > 0 || abs((float) $employeeTotal) > 0.000001;
+        $showDebitSummary = $debitVoucherCount > 0 || abs((float) $debitTotal) > 0.000001;
+        $showCreditSummary = $creditVoucherCount > 0 || abs((float) $creditTotal) > 0.000001;
+        $showBankSummary = $bankVoucherCount > 0 || abs((float) $cashAtBankTotal) > 0.000001;
+        $showMfsSummary = $mfsVoucherCount > 0 || abs((float) $mfsTotal) > 0.000001;
+    @endphp
     <div class="page-wrapper">
         <div class="page-content">
             <div class="flex-wrap gap-2 mb-3 d-flex align-items-center justify-content-between no-print">
@@ -142,107 +150,115 @@
                                 </div>
                             </div>
                         </div>
-                        {{-- Bank ও MFS voucher count দেখায়; amount-এ credit যোগ ও debit বাদ পড়ে। --}}
-                        <div class="col-12 col-sm-6 col-xl">
-                            <div class="border-0 card bg-light h-100">
-                                <div class="card-body">
-                                    <div class="mb-2 text-center fw-bold text-secondary">Cash at Bank/MFS</div>
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        <div class="text-center flex-fill">
-                                            <div class="text-muted">Bank</div>
-                                            <div class="small text-muted">
-                                                Voucher Count: {{ number_format($bankVoucherCount) }}
-                                            </div>
-                                            <div class="fs-5 fw-bold text-primary">
-                                                ৳{{ number_format($cashAtBankTotal, 2) }}
-                                            </div>
-                                        </div>
-                                        <div style="width:4px;height:60px;background:#0d6efd;"></div>
-                                        <div class="text-center flex-fill">
-                                            <div class="text-muted">MFS</div>
-                                            <div class="small text-muted">
-                                                Voucher Count: {{ number_format($mfsVoucherCount) }}
-                                            </div>
-                                            <div class="fs-5 fw-bold text-success">
-                                                ৳{{ number_format($mfsTotal, 2) }}
-                                            </div>
+                        {{-- Bank/MFS-এর voucher count নয়, শুধু credit ও debit সমন্বয়ের পরিমাণ দেখায়। --}}
+                        @if ($showBankSummary || $showMfsSummary)
+                            <div class="col-12 col-sm-6 col-xl">
+                                <div class="border-0 card bg-light h-100">
+                                    <div class="card-body">
+                                        <div class="mb-2 text-center fw-bold text-secondary">Cash at Bank/MFS</div>
+                                        <div class="d-flex align-items-center justify-content-between">
+                                            @if ($showBankSummary)
+                                                <div class="text-center flex-fill">
+                                                    <div class="text-muted">Bank</div>
+                                                    <div class="fs-5 fw-bold text-primary">
+                                                        ৳{{ number_format($cashAtBankTotal, 2) }}
+                                                    </div>
+                                                </div>
+                                            @endif
+                                            @if ($showBankSummary && $showMfsSummary)
+                                                <div style="width:4px;height:60px;background:#0d6efd;"></div>
+                                            @endif
+                                            @if ($showMfsSummary)
+                                                <div class="text-center flex-fill">
+                                                    <div class="text-muted">MFS</div>
+                                                    <div class="fs-5 fw-bold text-success">
+                                                        ৳{{ number_format($mfsTotal, 2) }}
+                                                    </div>
+                                                </div>
+                                            @endif
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="col-12 col-sm-6 col-xl">
-                            <div class="border-0 card bg-light h-100">
-                                <div class="card-body">
-                                    <div class="mb-2 text-center fw-bold text-warning">Employee Payment</div>
+                        @endif
+                        @if ($showEmployeeSummary)
+                            <div class="col-12 col-sm-6 col-xl">
+                                <div class="border-0 card bg-light h-100">
+                                    <div class="card-body">
+                                        <div class="mb-2 text-center fw-bold text-warning">Employee Payment</div>
 
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        <!-- Right Column -->
-                                        <div class="text-center flex-fill">
-                                            <div class="small text-muted">Vouchers</div>
-                                            <div class="fs-5 fw-bold">{{ number_format($employeeVoucherCount) }}
+                                        <div class="d-flex align-items-center justify-content-between">
+                                            {{-- ডান পাশে Employee voucher-এর সংখ্যা দেখায়। --}}
+                                            <div class="text-center flex-fill">
+                                                <div class="small text-muted">Vouchers</div>
+                                                <div class="fs-5 fw-bold">{{ number_format($employeeVoucherCount) }}
+                                                </div>
                                             </div>
-                                        </div>
-                                        <!-- Red Divider -->
-                                        <div style="width:4px;height:60px;background:red;"></div>
-                                        <!-- Left Column -->
-                                        <div class="text-center flex-fill">
-                                            <div class="text-muted">Payment</div>
-                                            <div class="fs-5 fw-bold">৳{{ number_format($employeeTotal, 2) }}</div>
+                                            {{-- সংখ্যা ও payment-এর মাঝে divider দেখায়। --}}
+                                            <div style="width:4px;height:60px;background:red;"></div>
+                                            {{-- বাম পাশে Employee payment-এর মোট অঙ্ক দেখায়। --}}
+                                            <div class="text-center flex-fill">
+                                                <div class="text-muted">Payment</div>
+                                                <div class="fs-5 fw-bold">৳{{ number_format($employeeTotal, 2) }}</div>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="col-12 col-sm-6 col-xl">
-                            <div class="border-0 card bg-light h-100">
-                                <div class="card-body">
-                                    <div class="mb-2 text-center fw-bold text-danger">Total Debit</div>
+                        @endif
+                        @if ($showDebitSummary)
+                            <div class="col-12 col-sm-6 col-xl">
+                                <div class="border-0 card bg-light h-100">
+                                    <div class="card-body">
+                                        <div class="mb-2 text-center fw-bold text-danger">Total Debit</div>
 
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        <!-- Right Column -->
-                                        <div class="text-center flex-fill">
-                                            <div class="small text-muted">Vouchers</div>
-                                            <div class="fs-5 fw-bold text-danger">{{ number_format($debitVoucherCount) }}
+                                        <div class="d-flex align-items-center justify-content-between">
+                                            {{-- ডান পাশে Debit voucher-এর সংখ্যা দেখায়। --}}
+                                            <div class="text-center flex-fill">
+                                                <div class="small text-muted">Vouchers</div>
+                                                <div class="fs-5 fw-bold text-danger">{{ number_format($debitVoucherCount) }}
+                                                </div>
                                             </div>
-                                        </div>
-                                        <!-- Red Divider -->
-                                        <div style="width:4px;height:60px;background:red;"></div>
-                                        <!-- Left Column -->
-                                        <div class="text-center flex-fill">
-                                            <div class="text-muted">Amount</div>
-                                            <div class="fs-5 fw-bold text-danger">৳{{ number_format($debitTotal, 2) }}
+                                            {{-- সংখ্যা ও debit amount-এর মাঝে divider দেখায়। --}}
+                                            <div style="width:4px;height:60px;background:red;"></div>
+                                            {{-- বাম পাশে Debit-এর মোট অঙ্ক দেখায়। --}}
+                                            <div class="text-center flex-fill">
+                                                <div class="text-muted">Amount</div>
+                                                <div class="fs-5 fw-bold text-danger">৳{{ number_format($debitTotal, 2) }}
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="col-12 col-sm-6 col-xl">
-                            <div class="border-0 card bg-light h-100">
-                                <div class="card-body">
-                                    <div class="mb-2 text-center fw-bold text-success">Total Credit</div>
+                        @endif
+                        @if ($showCreditSummary)
+                            <div class="col-12 col-sm-6 col-xl">
+                                <div class="border-0 card bg-light h-100">
+                                    <div class="card-body">
+                                        <div class="mb-2 text-center fw-bold text-success">Total Credit</div>
 
-                                    <div class="d-flex align-items-center justify-content-between">
-                                        <!-- Right Column -->
-                                        <div class="text-center flex-fill">
-                                            <div class="small text-muted">Vouchers</div>
-                                            <div class="fs-5 fw-bold text-success">
-                                                {{ number_format($creditVoucherCount) }}
+                                        <div class="d-flex align-items-center justify-content-between">
+                                            {{-- ডান পাশে Credit voucher-এর সংখ্যা দেখায়। --}}
+                                            <div class="text-center flex-fill">
+                                                <div class="small text-muted">Vouchers</div>
+                                                <div class="fs-5 fw-bold text-success">
+                                                    {{ number_format($creditVoucherCount) }}
+                                                </div>
                                             </div>
-                                        </div>
-                                        <!-- Green Divider -->
-                                        <div style="width:4px;height:60px;background:green;"></div>
-                                        <!-- Left Column -->
-                                        <div class="text-center flex-fill">
-                                            <div class="text-muted">Amount</div>
-                                            <div class="fs-5 fw-bold text-success">৳{{ number_format($creditTotal, 2) }}
+                                            {{-- সংখ্যা ও credit amount-এর মাঝে divider দেখায়। --}}
+                                            <div style="width:4px;height:60px;background:green;"></div>
+                                            {{-- বাম পাশে Credit-এর মোট অঙ্ক দেখায়। --}}
+                                            <div class="text-center flex-fill">
+                                                <div class="text-muted">Amount</div>
+                                                <div class="fs-5 fw-bold text-success">৳{{ number_format($creditTotal, 2) }}
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
+                        @endif
                     </div>
 
                     <div class="d-none d-print-block print-summary-text"> {{-- প্রিন্টে combined voucher summary text দেখায়। --}}
@@ -250,34 +266,41 @@
                             <strong>Cash in Hand:</strong> {{-- cash in hand-এর label দেখায়। --}}
                             ৳{{ number_format($cashInHandTotal, 2) }} {{-- cash balance format করে দেখায়। --}}
                         </p> {{-- cash in hand-এর লাইন শেষ করে। --}}
-                        <p class="mb-1"> {{-- Bank/MFS print summary-তে দুটির আলাদা হিসাবের শিরোনাম দেখায়। --}}
-                            <strong>Bank/MFS Summary:</strong>
-                        </p>
-                        <p class="mb-1"> {{-- Bank voucher-এর সংখ্যা ও amount প্রিন্টে দেখায়। --}}
-                            <strong>Bank:</strong>
-                            {{ number_format($bankVoucherCount) }} vouchers,
-                            Amount ৳{{ number_format($cashAtBankTotal, 2) }}
-                        </p>
-                        <p class="mb-3"> {{-- MFS voucher-এর সংখ্যা ও amount প্রিন্টে দেখায়। --}}
-                            <strong>MFS:</strong>
-                            {{ number_format($mfsVoucherCount) }} vouchers,
-                            Amount ৳{{ number_format($mfsTotal, 2) }}
-                        </p>
-                        <p class="mb-1"> {{-- employee voucher count আলাদা লাইনে দেখায়। --}}
-                            <strong>Employee Vouchers:</strong> {{-- employee voucher summary label দেখায়। --}}
-                            {{ number_format($employeeVoucherCount) }} vouchers, {{-- employee voucher-এর সংখ্যা দেখায়। --}}
-                            Payment ৳{{ number_format($employeeTotal, 2) }} {{-- employee payment-এর মোট টাকা দেখায়। --}}
-                        </p> {{-- employee voucher summary লাইন শেষ করে। --}}
-                        <p class="mb-1"> {{-- debit voucher summary আলাদা লাইনে দেখায়। --}}
-                            <strong>Debit Vouchers:</strong> {{-- debit voucher summary label দেখায়। --}}
-                            {{ number_format($debitVoucherCount) }} vouchers, {{-- debit voucher-এর সংখ্যা দেখায়। --}}
-                            Amount ৳{{ number_format($debitTotal, 2) }} {{-- debit-এর মোট টাকা দেখায়। --}}
-                        </p> {{-- debit voucher summary লাইন শেষ করে। --}}
-                        <p class="mb-3"> {{-- credit voucher summary আলাদা লাইনে দেখায়। --}}
-                            <strong>Credit Vouchers:</strong> {{-- credit voucher summary label দেখায়। --}}
-                            {{ number_format($creditVoucherCount) }} vouchers, {{-- credit voucher-এর সংখ্যা দেখায়। --}}
-                            Amount ৳{{ number_format($creditTotal, 2) }} {{-- credit-এর মোট টাকা দেখায়। --}}
-                        </p> {{-- credit voucher summary লাইন শেষ করে। --}}
+                        @if ($showBankSummary || $showMfsSummary)
+                            @if ($showBankSummary)
+                                <p class="mb-1"> {{-- Bank-এ voucher বা অঙ্ক থাকলেই শুধু amount দেখায়। --}}
+                                    <strong>Bank:</strong>
+                                    Amount ৳{{ number_format($cashAtBankTotal, 2) }}
+                                </p>
+                            @endif
+                            @if ($showMfsSummary)
+                                <p class="mb-3"> {{-- MFS-এ voucher বা অঙ্ক থাকলেই শুধু amount দেখায়। --}}
+                                    <strong>MFS:</strong>
+                                    Amount ৳{{ number_format($mfsTotal, 2) }}
+                                </p>
+                            @endif
+                        @endif
+                        @if ($showEmployeeSummary)
+                            <p class="mb-1"> {{-- Employee voucher থাকলে count ও payment দেখায়। --}}
+                                <strong>Employee Vouchers:</strong>
+                                {{ number_format($employeeVoucherCount) }} vouchers,
+                                Payment ৳{{ number_format($employeeTotal, 2) }}
+                            </p>
+                        @endif
+                        @if ($showDebitSummary)
+                            <p class="mb-1"> {{-- Debit voucher থাকলে count ও amount দেখায়। --}}
+                                <strong>Debit Vouchers:</strong>
+                                {{ number_format($debitVoucherCount) }} vouchers,
+                                Amount ৳{{ number_format($debitTotal, 2) }}
+                            </p>
+                        @endif
+                        @if ($showCreditSummary)
+                            <p class="mb-3"> {{-- Credit voucher থাকলে count ও amount দেখায়। --}}
+                                <strong>Credit Vouchers:</strong>
+                                {{ number_format($creditVoucherCount) }} vouchers,
+                                Amount ৳{{ number_format($creditTotal, 2) }}
+                            </p>
+                        @endif
                     </div> {{-- print summary block শেষ করে। --}}
 
                     <div class="table-responsive">
@@ -493,10 +516,11 @@
                                                         </div>
                                                     @endcanany
                                                     @canany(['voucher.delete', 'reports.all_access'])
+                                                        {{-- কিস্তির voucher মুছলে শুধু সেই কিস্তির due ফেরে; initial sale voucher মুছলে invoice void হয়। --}}
                                                         <form method="POST"
                                                             action="{{ route('voucher-report.combined.destroy', [$voucher->voucher_category, $voucher->voucher_id]) }}"
                                                             class="m-0" data-swal-delete
-                                                            data-delete-message="Delete this voucher? If it is linked to a sale invoice, the invoice will be voided and its stock, ledger, and payment entries will be reversed.">
+                                                            data-delete-message="Delete this voucher? A customer installment will be reversed and its amount returned to due. An initial sale voucher linked to an invoice will void that invoice and restore its stock and payments.">
                                                             @csrf
                                                             @method('DELETE')
                                                             <input type="hidden" name="from_date"
@@ -513,7 +537,7 @@
                                                     @else
                                                         <button type="button" class="btn btn-sm btn-outline-danger"
                                                             data-voucher-delete-denied
-                                                            data-delete-message="Delete this voucher? If it is linked to a sale invoice, the invoice will be voided and its stock, ledger, and payment entries will be reversed.">
+                                                            data-delete-message="Delete this voucher? A customer installment will be reversed and its amount returned to due. An initial sale voucher linked to an invoice will void that invoice and restore its stock and payments.">
                                                             Delete
                                                         </button>
                                                     @endcanany

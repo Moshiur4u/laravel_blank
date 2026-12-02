@@ -2,7 +2,7 @@
 
 এই নথিতে customer ledger-এর route, controller logic, model relationship, database migration এবং Blade view-এর কাজ ব্যাখ্যা করা হয়েছে। Supplier ledger-এর মতো sale edit, due collection, payment history, invoice/receipt print এবং permission-ভিত্তিক delete যোগ হয়েছে; customer-এর বিদ্যমান sale ও standalone payment entry-র ধরন অক্ষুণ্ণ আছে।
 
-## Sale Return-এর পর Product column-এ item breakdown
+## Customer Ledger-এ numbered product list ও unit
 
 ### Controller (Code and Explanation)
 
@@ -20,9 +20,23 @@ $query->with([
 
 Ledger page খোলার সময় sale invoice-এর পৃথক item, product display name এবং প্রতিটি item-এর return records একসঙ্গে eager-load হয়। এতে প্রতিটি ledger row-এর জন্য আলাদা database query না করে পণ্যের নাম ও ফেরত quantity দেখানো যায়।
 
+Printable invoice-ও একই item ও product relation একবারে আনে:
+
+```php
+$ledger = CustomerLedger::with([
+    'customer',
+    'employee',
+    'receiver',
+    'payments.receiver',
+    'saleItems.product',
+])->findOrFail($id);
+```
+
+`saleItems.product` eager-load করার কারণে invoice template-এ প্রতিটি item-এর unit দেখাতে আলাদা query লাগে না।
+
 ### Migration (Code and Explanation)
 
-কোনো migration যোগ বা পরিবর্তন করা হয়নি। বিদ্যমান `sale_items` ও `product_returns` টেবিলের invoice/item সম্পর্ক ব্যবহার করা হয়েছে।
+কোনো migration যোগ বা পরিবর্তন করা হয়নি। বিদ্যমান `sale_items` invoice-item সম্পর্ক এবং `products.quantity_size` unit ব্যবহার করা হয়। Unit-কে sale item-এ আলাদা snapshot হিসেবে সংরক্ষণ করার schema change এই feature-এর অংশ নয়।
 
 ### Route (Code and Explanation)
 
@@ -35,11 +49,25 @@ Ledger page খোলার সময় sale invoice-এর পৃথক item, pro
 ```php
 public function saleItems(): HasMany
 {
-    return $this->hasMany(SaleItem::class, 'sale_invoice_id', 'sale_invoice_id');
+    return $this->hasMany(SaleItem::class, 'sale_invoice_id', 'sale_invoice_id')->orderBy('id');
 }
 ```
 
-এই relation customer ledger-এর invoice ID দিয়ে সেই invoice-এর আলাদা sale item-গুলো আনে। প্রতিটি `SaleItem`-এর `product()` ও `returns()` relation আগে থেকেই আছে; তাই পণ্যের বর্তমান display name এবং ওই item-এর মোট ফেরত quantity পাওয়া যায়।
+এই relation customer ledger-এর invoice ID দিয়ে সেই invoice-এর আলাদা sale item-গুলো আনে এবং database ID অনুযায়ী মূল বিক্রির ক্রম বজায় রাখে। প্রতিটি `SaleItem`-এর `product()` ও `returns()` relation আগে থেকেই আছে; তাই পণ্যের বর্তমান display name এবং ওই item-এর মোট ফেরত quantity পাওয়া যায়।
+
+`SaleItem::display_product_name` accessor পণ্যের সংরক্ষিত নামের সঙ্গে তার `Product.quantity_size` যুক্ত করে, যেমন `RJ45 CONNECTOR BOX - Box`। Product record না থাকলে accessor sale item-এ snapshot হিসেবে থাকা `product_name` ফেরায়:
+
+```php
+$name = trim((string) $this->product_name);
+$quantitySize = trim((string) ($this->product?->quantity_size ?? ''));
+$suffix = ' - '.$quantitySize;
+
+if ($quantitySize === '' || str_ends_with(mb_strtolower($name), mb_strtolower($suffix))) {
+    return $name;
+}
+
+return $name.$suffix;
+```
 
 ### Blade Template (Code and Explanation)
 
@@ -50,10 +78,10 @@ public function saleItems(): HasMany
 <td class="customer-ledger-product">
     @if ($ledger->saleItems->isNotEmpty())
         <div class="d-flex flex-column gap-1 text-break">
-            @foreach ($ledger->saleItems as $item)
+            @foreach ($ledger->saleItems as $itemIndex => $item)
                 @php($returnedQuantity = (int) $item->returns->sum('quantity'))
                 <div>
-                    {{ $item->product?->display_name ?? $item->product_name }}
+                    {{ $itemIndex + 1 }}. {{ $item->display_product_name }}
                     × {{ $item->quantity }}
                     @if ($returnedQuantity > 0)
                         <span class="text-danger">(Remark-{{ $returnedQuantity }} Return)</span>
@@ -77,7 +105,21 @@ public function saleItems(): HasMany
 }
 ```
 
-আগে invoice-এর সব পণ্যের নাম একসঙ্গে একটি cell-এ দেখানো হতো। এখন প্রতিটি sale item আলাদা লাইনে মূল বিক্রিত quantity-সহ দেখা যায়। কোনো item ফেরত হলে তার পাশে `(Remark-N Return)` যোগ হয়; যেমন `A4 Paper 70 GSM (Ream) - Rim × 5 (Remark-2 Return)`। Product কলামের সর্বোচ্চ প্রস্থ ২৪০ পিক্সেল এবং `overflow-wrap`/`word-break` থাকায় লম্বা product name-ও cell-এর মধ্যে ভেঙে যায়; ফলে একটি দীর্ঘ নাম পুরো টেবিল চওড়া করে না। পুরোনো/manual ledger entry-তে linked sale item না থাকলে আগের সংরক্ষিত product description-ই দেখায়।
+আগে invoice-এর সব পণ্যের নাম একসঙ্গে একটি cell-এ দেখানো হতো। এখন প্রতিটি sale item আলাদা numbered লাইনে unit ও মূল বিক্রিত quantity-সহ দেখা যায়; যেমন `1. RJ45 CONNECTOR BOX - Box × 1`। কোনো item ফেরত হলে তার পাশে `(Remark-N Return)` যোগ হয়; যেমন `1. A4 Paper 70 GSM - Rim × 5 (Remark-2 Return)`। Product কলামের সর্বোচ্চ প্রস্থ ২৪০ পিক্সেল এবং `overflow-wrap`/`word-break` থাকায় লম্বা product name-ও cell-এর মধ্যে ভেঙে যায়; ফলে একটি দীর্ঘ নাম পুরো টেবিল চওড়া করে না। পুরোনো/manual ledger entry-তে linked sale item না থাকলে আগের সংরক্ষিত product description-ই দেখায়।
+
+Printable invoice-এর Product, Unit Price, Quantity ও Amount কলামেও প্রতিটি linked sale item-এর জন্য আলাদা numbered row তৈরি হয়। Linked item না থাকলে পুরোনো ledger-এর একক product/quantity/price দিয়ে আগের fallback row-টি দেখানো হয়। Receive Payment preview-তেও একই numbered product label পাঠানো হয়।
+
+### Sale workflow/service (Code and Explanation)
+
+নতুন service বা migration দরকার হয়নি। `SaleController` বিক্রির সময় `SaleItem` তৈরি করে এবং `CustomerLedger.sale_invoice_id` দিয়ে item-গুলোকে ledger-এর invoice-এর সঙ্গে যুক্ত রাখে। `SaleInvoiceUpdateService` invoice edit-এর সময় পুরোনো item সরিয়ে নতুন item তৈরি করে; উভয় ক্ষেত্রেই `product_id`, `product_name` ও `quantity` আগে থেকেই থাকে। View-তে unit-টি linked `Product.quantity_size`-এর `SaleItem::display_product_name` accessor দিয়ে দেখানো হয়।
+
+এই feature unit-কে বিক্রির সময় snapshot করে না: product-এর `quantity_size` পরে বদলালে ledger-এ unit-ও বর্তমান product value অনুযায়ী দেখাবে। ঐতিহাসিক unit অপরিবর্তিত রাখা দরকার হলে সেটি আলাদা schema ও data-backfill সিদ্ধান্ত।
+
+### Test (Code and Explanation)
+
+ফাইল: [`tests/Feature/CustomerLedgerTest.php`](./tests/Feature/CustomerLedgerTest.php)।
+
+`customer ledger and invoice show numbered products with their units and quantities` test-এ একটি invoice-এর সঙ্গে তিনটি product যুক্ত করে। Test ledger page এবং printable invoice—দুই response-এই ধারাবাহিক নম্বর, product name, unit এবং quantity যাচাই করে। Unit-সহ item text `1. RJ45 CONNECTOR BOX - Box × 1` আকারে render হওয়া নিশ্চিত হয়।
 
 ## Sale Invoice-এ Customer Ledger lookup-এর return breakdown
 
@@ -192,6 +234,57 @@ Permission-গুলো [`database/seeders/PermissionSeederTable.php`](./databas
 - `ledgerDestroy($id)` entry মুছে customer ledger page-এ ফেরায়। Sale entry-র payment history foreign-key cascade দিয়ে মুছে যায়।
 - `ledgerInvoice($id)` customer, employee, receiver ও payment history eager-load করে। invoice number না থাকলে `CUS-` prefix ও padded ledger ID দিয়ে reference বানিয়ে print view-তে পাঠায়।
 - `moneyToCents($amount)` amount-কে integer পয়সায় রূপান্তর করে, যাতে due/payment comparison-এ floating-point হিসাবের ভুল না হয়।
+
+### Combined voucher report থেকে installment voucher মুছলে
+
+ফাইল: [`app/Http/Controllers/CombinedVoucherReportController.php`](./app/Http/Controllers/CombinedVoucherReportController.php), `destroy()` ও `deleteCustomerPayment()`।
+
+Customer sale invoice-এর পরবর্তী কিস্তির voucher-ও parent `CustomerLedger`-এর সঙ্গে যুক্ত থাকে। তাই শুধু `voucherable_type` দেখে sale invoice খুঁজলে installment voucher মুছতে গিয়ে ভুল করে সম্পূর্ণ invoice void হয়ে যেতে পারে; invoice ও ledger মুছে গেলে `/customer/ledger/{id}/invoice`-এ 404 দেখা যায়।
+
+এখন invoice void করার আগে voucher-এর customer ledger ID, payment date ও amount দিয়ে `customer_ledger_payments`-এ কিস্তি খোঁজা হয়। একই date ও amount-এর initial voucher-ও থাকলে voucher ID-র সৃষ্টির ক্রম ও matching row-এর সংখ্যা দিয়ে initial voucher-কে আলাদা চেনা হয়। কিস্তি voucher হলে invoice-void branch বাদ পড়ে; transaction-এর মধ্যে `deleteCustomerPayment()` কেবল সেই payment history ও voucher মুছে, ledger-এর `payment_amount` থেকে অঙ্কটি বাদ দেয় এবং `due_amount`-এ যোগ করে। অন্যদিকে, initial sale voucher মুছলে আগের invoice-void আচরণ বজায় থাকে।
+
+```php
+$matchingPayments = CustomerLedgerPayment::query()
+    ->where('customer_ledger_id', $voucher->voucherable_id)
+    ->whereDate('payment_date', $voucher->voucher_date)
+    ->where('amount', $voucher->amount)
+    ->count();
+
+$matchingVouchers = VoucherEntry::query()
+    ->where('voucherable_type', CustomerLedger::class)
+    ->where('voucherable_id', $voucher->voucherable_id)
+    ->where('voucher_type', $voucher->voucher_type)
+    ->whereDate('voucher_date', $voucher->voucher_date)
+    ->where('amount', $voucher->amount)
+    ->orderBy('id')
+    ->pluck('id');
+
+$initialVoucherCount = max($matchingVouchers->count() - $matchingPayments, 0);
+$voucherIndex = $matchingVouchers->search($voucher->id);
+$isCustomerInstallment = $voucherIndex !== false
+    && $voucherIndex >= $initialVoucherCount;
+```
+
+এই নির্ণয়ের জন্য Blade-এ confirmation message-ও বদলানো হয়েছে: কিস্তির voucher মুছলে due ফেরত আসে, আর initial sale voucher মুছলে invoice void হয়। নতুন route, model relation, service বা migration প্রয়োজন হয়নি—বর্তমান payment history, voucher link এবং transaction-ভিত্তিক rollback logic ব্যবহার করা হয়েছে।
+
+Regression test: [`tests/Feature/CombinedVoucherReportTest.php`](./tests/Feature/CombinedVoucherReportTest.php)-এর `deleting a customer installment voucher preserves its sale invoice and restores ledger due` test invoice-এ linked installment voucher মুছে, paid/due balance, payment history, voucher row এবং invoice page-এ 404 না হওয়া যাচাই করে। Test user-এর invoice-void permission-ও সক্রিয় রাখা হয়, যাতে আগের branch-এ invoice void হওয়ার bug-টি ধরা পড়ে।
+
+### Voucher head বদলালে invoice-এর Payment Method
+
+Combined voucher report-এ `Bank Transaction`-কে `MFS Transaction` করে save করলে আগে শুধু voucher head বদলাত; `customer_ledger_payments.payment_method` পুরোনো `bank`-ই থাকত। তাই customer ledger invoice-এর Payment History-তেও পুরোনো method দেখা যেত।
+
+এখন `CombinedVoucherReportController`-এর `paymentMethodForVoucherHead()` voucher head-কে `bank`, `mfs` বা `cash` value-তে রূপান্তর করে `updateCustomerPayment()`-এ পাঠায়। Child installment থাকলে তার payment date/amount-এর সঙ্গে payment method-ও একই transaction-এ update হয়। Initial payment হলে child history না থাকায় parent ledger এবং linked sale invoice-এর payment method update হয়। Voucher amount না বদলালে paid ও due total অপরিবর্তিত থাকে।
+
+```php
+return match ($voucherHead) {
+    'CashAtBank', 'Bank Transaction' => 'bank',
+    'MFS', 'MFS Transaction' => 'mfs',
+    'Cash' => 'cash',
+    default => null,
+};
+```
+
+`customerLedgerInvoice.blade.php` আগে থেকেই payment history-র `payment_method` দেখায়; তাই model, migration বা service বদলানোর প্রয়োজন হয়নি। Regression test [`tests/Feature/CombinedVoucherReportTest.php`](./tests/Feature/CombinedVoucherReportTest.php)-এ voucher head MFS-এ বদলে child payment method এবং invoice page-এর `MFS` প্রদর্শন যাচাই করে।
 
 ### Customer management-এর অন্য function
 

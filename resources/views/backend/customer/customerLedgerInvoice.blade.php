@@ -1,5 +1,6 @@
 @extends('dashboard.dashboard')
-@section('title', ($ledger->entry_type === 'payment' ? 'Customer Payment Receipt - ' : 'Customer Invoice - ') . $invoiceNumber)
+@section('title', ($ledger->entry_type === 'payment' ? 'Customer Payment Receipt - ' : 'Customer Invoice - ') .
+    $invoiceNumber)
 
 @section('content')
     <div class="page-wrapper">
@@ -16,11 +17,16 @@
 
             <div class="border-0 shadow-sm card invoice-print-area">
                 <div class="p-4 card-body p-md-5">
-                    <div class="mb-4 pb-3 row align-items-center border-bottom">
+                    <div class="pb-3 mb-4 row align-items-center border-bottom">
                         <div class="col-7">
                             {{-- controller থেকে পাওয়া প্রতিষ্ঠানের যেকোনো তথ্য invoice-এর বাম পাশে দেখায়। --}}
-                            @if ($organization?->logo || $organization?->name || $organization?->address || $organization?->phone || $organization?->email)
-                                <div class="d-flex align-items-center gap-3 invoice-organization">
+                            @if (
+                                $organization?->logo ||
+                                    $organization?->name ||
+                                    $organization?->address ||
+                                    $organization?->phone ||
+                                    $organization?->email)
+                                <div class="gap-3 d-flex align-items-center invoice-organization">
                                     @if ($organization?->logo)
                                         <img src="{{ asset('uploads/organizations/' . $organization->logo) }}"
                                             alt="{{ $organization->name ?: 'Organization logo' }}"
@@ -28,19 +34,27 @@
                                     @endif
                                     <div>
                                         <h4 class="mb-0 fw-bold text-dark">{{ $organization?->name }}</h4>
-                                        @if ($organization?->address)<div class="small text-muted">{{ $organization->address }}</div>@endif
-                                        @if ($organization?->phone)<div class="small text-muted">Phone: {{ $organization->phone }}</div>@endif
-                                        @if ($organization?->email)<div class="small text-muted">Email: {{ $organization->email }}</div>@endif
+                                        @if ($organization?->address)
+                                            <div class="small text-muted">{{ $organization->address }}</div>
+                                        @endif
+                                        @if ($organization?->phone)
+                                            <div class="small text-muted">Phone: {{ $organization->phone }}</div>
+                                        @endif
+                                        @if ($organization?->email)
+                                            <div class="small text-muted">Email: {{ $organization->email }}</div>
+                                        @endif
                                     </div>
                                 </div>
                             @endif
                         </div>
-                        <div class="col-5 text-end customer-invoice-title">
-                            <h2 class="mb-1 text-primary fw-bold">{{ $ledger->entry_type === 'payment' ? 'Customer Payment Receipt' : 'Customer Invoice' }}</h2>
-                        </div>
                     </div>
                     <div class="mb-4 row align-items-start">
                         <div class="col-7">
+                            <div class="col-5 text-end customer-invoice-title">
+                                <h3 class="mb-1 text-primary fw-bold">
+                                    {{ $ledger->entry_type === 'payment' ? 'Customer Payment Receipt' : 'Customer Invoice' }}
+                                </h3>
+                            </div>
                             <div class="text-muted">Reference: <strong>{{ $invoiceNumber }}</strong></div>
                             <div class="text-muted">Date: {{ $ledger->sale_date->format('d M Y') }}</div>
                         </div>
@@ -74,16 +88,36 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr>
-                                        <td>1</td>
-                                        <td class="customer-invoice-product">
-                                            {{-- দীর্ঘ product name-কে invoice table-এর ভেতরে text-break করে। --}}
-                                            {{ $ledger->product_name ?? 'N/A' }}
-                                        </td>
-                                        <td class="text-end customer-invoice-fit-column">৳{{ number_format((float) $ledger->unit_price, 2) }}</td>
-                                        <td class="text-center customer-invoice-fit-column">{{ $ledger->quantity }}</td>
-                                        <td class="text-end customer-invoice-fit-column">৳{{ number_format((float) $ledger->total_amount, 2) }}</td>
-                                    </tr>
+                                    @if ($ledger->saleItems->isNotEmpty())
+                                        {{-- linked invoice-এর প্রতিটি পণ্য unit ও quantity-সহ আলাদা numbered row-তে দেখায়। --}}
+                                        @foreach ($ledger->saleItems as $itemIndex => $item)
+                                            <tr>
+                                                <td class="text-center customer-invoice-fit-column">{{ $itemIndex + 1 }}
+                                                </td>
+                                                <td class="customer-invoice-product">{{ $item->display_product_name }}</td>
+                                                <td class="text-end customer-invoice-fit-column">
+                                                    ৳{{ number_format((float) $item->unit_price, 2) }}</td>
+                                                <td class="text-center customer-invoice-fit-column">{{ $item->quantity }}
+                                                </td>
+                                                <td class="text-end customer-invoice-fit-column">
+                                                    ৳{{ number_format((float) $item->line_total, 2) }}</td>
+                                            </tr>
+                                        @endforeach
+                                    @else
+                                        {{-- পুরোনো/manual ledger entry-তে linked item না থাকলে সংরক্ষিত একক পণ্য দেখায়। --}}
+                                        <tr>
+                                            <td class="text-center customer-invoice-fit-column">1</td>
+                                            <td class="customer-invoice-product">
+                                                {{ $ledger->product_name ?? 'N/A' }}
+                                            </td>
+                                            <td class="text-end customer-invoice-fit-column">
+                                                ৳{{ number_format((float) $ledger->unit_price, 2) }}</td>
+                                            <td class="text-center customer-invoice-fit-column">{{ $ledger->quantity }}
+                                            </td>
+                                            <td class="text-end customer-invoice-fit-column">
+                                                ৳{{ number_format((float) $ledger->total_amount, 2) }}</td>
+                                        </tr>
+                                    @endif
                                 </tbody>
                             </table>
                         </div>
@@ -106,7 +140,9 @@
                                         @foreach ($ledger->payments as $payment)
                                             <tr>
                                                 <td>{{ $payment->payment_date->format('d M Y') }}</td>
-                                                <td>{{ $payment->payment_method === 'mfs' ? 'MFS' : ucfirst($payment->payment_method ?? 'N/A') }}</td>
+                                                {{-- voucher head বদলালে controller payment history-র method-ও sync করে। --}}
+                                                <td>{{ $payment->payment_method === 'mfs' ? 'MFS' : ucfirst($payment->payment_method ?? 'N/A') }}
+                                                </td>
                                                 <td>{{ $payment->receiver->name ?? 'N/A' }}</td>
                                                 <td class="text-end">৳{{ number_format((float) $payment->amount, 2) }}</td>
                                                 <td>{{ $payment->notes ?? '—' }}</td>
@@ -121,7 +157,8 @@
                             <div class="col-md-6 col-lg-5">
                                 <div class="py-1 d-flex justify-content-between">
                                     <span class="fw-bold fs-5">Total</span>
-                                    <span class="fw-bold fs-5">৳{{ number_format((float) $ledger->total_amount, 2) }}</span>
+                                    <span
+                                        class="fw-bold fs-5">৳{{ number_format((float) $ledger->total_amount, 2) }}</span>
                                 </div>
                                 <div class="py-1 d-flex justify-content-between">
                                     <span>Total Received</span>
@@ -162,8 +199,12 @@
                     @endif
 
                     <div class="pt-4 mt-5 row">
-                        <div class="col-6"><div class="pt-2 border-top">Customer Signature</div></div>
-                        <div class="col-6 text-end"><div class="pt-2 border-top">Authorized Signature</div></div>
+                        <div class="col-6">
+                            <div class="pt-2 border-top">Customer Signature</div>
+                        </div>
+                        <div class="col-6 text-end">
+                            <div class="pt-2 border-top">Authorized Signature</div>
+                        </div>
                     </div>
                     <p class="mt-4 mb-0 text-center text-muted small">Thank you for your business.</p>
                 </div>
@@ -189,16 +230,33 @@
 
         /* প্রিন্টে ড্যাশবোর্ড navigation সরিয়ে শুধু customer invoice/receipt রাখা হয়। */
         @media print {
+
             header,
             .topbar,
             .sidebar-wrapper,
             .no-print,
             .page-footer,
-            .footer { display: none !important; }
-            .page-wrapper { margin: 0 !important; padding: 0 !important; }
-            .page-content { padding: 0 !important; }
-            .card { box-shadow: none !important; border: 0 !important; }
-            body { background: #fff !important; }
+            .footer {
+                display: none !important;
+            }
+
+            .page-wrapper {
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+
+            .page-content {
+                padding: 0 !important;
+            }
+
+            .card {
+                box-shadow: none !important;
+                border: 0 !important;
+            }
+
+            body {
+                background: #fff !important;
+            }
         }
     </style>
 @endsection

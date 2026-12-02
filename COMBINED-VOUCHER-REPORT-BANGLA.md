@@ -40,10 +40,12 @@ Dashboard-এর Reports menu-তে **Combined Voucher Report** link এই rou
 `resources/views/backend/Accounts Entries/combinedVoucherReport.blade.php`:
 
 - Daily/Monthly filter form এবং summary cards দেখায়। Voucher Count card-এ Debit count (Employee + General Debit) ও Credit count আলাদা অংশে থাকে।
+- Employee, Debit, Credit, Bank ও MFS summary-র count এবং amount দুটোই শূন্য হলে সংশ্লিষ্ট screen card ও print row লুকানো থাকে। যেকোনো একটিতে value থাকলে summary দেখা যায়। Bank/MFS-এ শুধু amount দেখায়, count নয়। Cash in Hand balance সবসময় থাকে, কারণ এটি voucher-category summary নয়।
 - Combined detail table-এ date, code, voucher type, voucher head, employee, creator, reference/description ও amount দেখায়।
 - Employee head-কে `EmployeePaymentVoucher::EXPENSE_TYPES` থেকে label-এ রূপান্তর করে; Debit/Credit type-কে `VoucherEntry::TYPES` থেকে label-এ দেখায়।
 - Sales Invoice-এর print-header layout অনুসরণ করে report title/period বামে, report-generated timestamp ডানে দেখায়।
 - Print media style-এ navigation/filter/button/pagination লুকায়; report summary ও data table মুদ্রণের জন্য রাখে।
+- `showEmployeeSummary`, `showDebitSummary`, `showCreditSummary`, `showBankSummary` ও `showMfsSummary` Blade condition voucher count অথবা amount non-zero হলেই সংশ্লিষ্ট summary দেখায়; count positive হলেও net amount শূন্য হলে `৳0.00` দেখায়। Bank/MFS section heading ও voucher count print summary-তে দেখানো হয় না।
 
 ## Model, relation ও migration
 
@@ -53,6 +55,7 @@ Dashboard-এর Reports menu-তে **Combined Voucher Report** link এই rou
 - `employee_payment_vouchers` table পূর্বের `2026_10_12_181140_create_employee_payment_vouchers_table.php` এবং creator column `2026_10_13_000000_add_created_by_to_employee_payment_vouchers_table.php`-এ তৈরি।
 - `voucher_entries` table পূর্বের `2026_10_13_000001_create_voucher_entries_table.php`-এ তৈরি।
 - Combined report-এর জন্য নতুন migration বা schema পরিবর্তন নেই।
+- Zero-summary behavior শুধু Blade presentation-এ নির্ধারিত; controller আগে থেকেই category-ভিত্তিক count ও total পাঠায়। তাই এই পরিবর্তনে controller, model, migration বা service code বদলানোর প্রয়োজন হয়নি।
 
 ## পরিবর্তিত project surface
 
@@ -61,3 +64,5 @@ Dashboard-এর Reports menu-তে **Combined Voucher Report** link এই rou
 - Report view: `resources/views/backend/Accounts Entries/combinedVoucherReport.blade.php`
 - Dashboard Reports menu: `resources/views/dashboard/dashboard.blade.php`
 - Feature tests: `tests/Feature/CombinedVoucherReportTest.php`
+- `combined voucher report hides voucher summaries when count and amount are zero` test সব voucher-category-র count/amount শূন্য হলে screen card ও print summary row অনুপস্থিত তা যাচাই করে।
+- `combined voucher report omits bank and mfs voucher counts` ও `combined voucher report shows an active mfs amount without its voucher count` tests amount দৃশ্যমান রাখা, Bank/MFS section heading ও voucher count বাদ দেওয়া, এবং zero-count/zero-amount MFS অংশ screen ও print markup—দুই জায়গাতেই লুকানো যাচাই করে।

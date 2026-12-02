@@ -4,9 +4,13 @@ use App\Models\Customer;
 use App\Models\CustomerLedger;
 use App\Models\CustomerLedgerPayment;
 use App\Models\Organization;
+use App\Models\Product;
+use App\Models\SaleInvoice;
+use App\Models\SaleItem;
 use App\Models\User;
 use App\Models\VoucherEntry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 
 uses(RefreshDatabase::class);
@@ -21,6 +25,88 @@ function customerLedgerUserWithPermissions(array $permissions): User
 
     return $user; // test request-এ ব্যবহারের user ফেরায়।
 }
+
+test('customer ledger and invoice show numbered products with their units and quantities', function () {
+    $user = customerLedgerUserWithPermissions(['customer.ledger']); // ledger ও print view খোলার অনুমতি দেয়।
+    $customer = Customer::create(['name' => 'Product List Customer', 'customer_type' => 'temporary', 'status' => 1]); // পরীক্ষার customer তৈরি করে।
+    $categoryId = DB::table('product_categories')->insertGetId(['category_name' => 'Ledger Product Category']); // পণ্যের প্রয়োজনীয় category তৈরি করে।
+    $brandId = DB::table('brands')->insertGetId(['name' => 'Ledger Product Brand']); // পণ্যের প্রয়োজনীয় brand তৈরি করে।
+    $invoice = SaleInvoice::create([
+        'invoice_no' => 'INV-LEDGER-PRODUCT-LIST',
+        'customer_id' => $customer->id,
+        'customer_name' => $customer->name,
+        'user_id' => $user->id,
+        'invoice_date' => now(),
+        'subtotal' => 330,
+        'discount_amount' => 0,
+        'vat_amount' => 0,
+        'ait_amount' => 0,
+        'previous_due' => 0,
+        'total_amount' => 330,
+        'amount_paid' => 0,
+        'due_amount' => 330,
+    ]); // তিনটি item-কে যুক্ত করার মূল sale invoice তৈরি করে।
+
+    $products = [
+        ['name' => 'RJ45 CONNECTOR BOX', 'unit' => 'Box', 'quantity' => 1, 'unit_price' => 100],
+        ['name' => 'SATA Data Cable', 'unit' => 'Pcs', 'quantity' => 3, 'unit_price' => 10],
+        ['name' => 'Laser Toner 76A with chip', 'unit' => 'Pcs', 'quantity' => 1, 'unit_price' => 200],
+    ]; // বাস্তব ledger উদাহরণের মতো এক invoice-এ একাধিক পণ্য রাখে।
+
+    foreach ($products as $item) {
+        $product = Product::create([
+            'productName' => $item['name'],
+            'product_categorie_id' => $categoryId,
+            'brand_id' => $brandId,
+            'price' => $item['unit_price'],
+            'unit' => '20',
+            'quantity_size' => $item['unit'],
+        ]); // প্রতিটি পণ্যের নাম ও প্রদর্শিত unit সংরক্ষণ করে।
+        SaleItem::create([
+            'sale_invoice_id' => $invoice->id,
+            'product_id' => $product->id,
+            'product_name' => $product->productName,
+            'quantity' => $item['quantity'],
+            'unit_price' => $item['unit_price'],
+            'line_total' => $item['quantity'] * $item['unit_price'],
+        ]); // invoice-এর প্রতিটি পণ্যকে আলাদা sale item হিসেবে যুক্ত করে।
+    }
+
+    $ledger = CustomerLedger::create([
+        'customer_id' => $customer->id,
+        'sale_invoice_id' => $invoice->id,
+        'entry_type' => 'sale',
+        'sale_date' => today(),
+        'invoice_no' => $invoice->invoice_no,
+        'product_name' => 'Invoice item summary',
+        'quantity' => 5,
+        'unit_price' => 66,
+        'total_amount' => 330,
+        'payment_type' => 'due',
+        'payment_amount' => 0,
+        'due_amount' => 330,
+    ]); // ledger entry-কে invoice ও তার item-গুলোর সঙ্গে যুক্ত করে।
+
+    $expectedProducts = '1. RJ45 CONNECTOR BOX - Box × 1 2. SATA Data Cable - Pcs × 3 3. Laser Toner 76A with chip - Pcs × 1';
+    $normalizeText = static fn (string $html): string => preg_replace(
+        '/\s+/',
+        ' ',
+        html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5),
+    ) ?? ''; // HTML tag ও formatting whitespace সরিয়ে দৃশ্যমান পণ্য-তালিকা যাচাইয়ের উপযোগী করে।
+
+    $ledgerResponse = $this->actingAs($user)->get(route('customer.ledger', $customer->id))->assertOk(); // ledger table-টি render করে।
+    $this->assertStringContainsString($expectedProducts, $normalizeText($ledgerResponse->getContent())); // ledger-এ সঠিক ক্রম, unit ও quantity নিশ্চিত করে।
+
+    $invoiceResponse = $this->actingAs($user)->get(route('customer.ledger.invoice', $ledger->id))->assertOk(); // printable invoice render করে।
+    $invoiceText = $normalizeText($invoiceResponse->getContent()); // invoice-এর দৃশ্যমান text-কে assertion-এর জন্য স্বাভাবিক করে।
+    foreach ([
+        '1 RJ45 CONNECTOR BOX - Box',
+        '2 SATA Data Cable - Pcs',
+        '3 Laser Toner 76A with chip - Pcs',
+    ] as $expectedInvoiceProduct) {
+        $this->assertStringContainsString($expectedInvoiceProduct, $invoiceText); // invoice-এ item-এর ক্রম ও unit নিশ্চিত করে।
+    }
+});
 
 test('customer ledger records and edits sale payments while preventing overpayments', function () {
     $user = customerLedgerUserWithPermissions([
