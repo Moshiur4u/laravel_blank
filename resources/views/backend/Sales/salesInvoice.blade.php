@@ -52,9 +52,13 @@
             </div>
 
             <div id="print-document"
-                class="border-0 shadow-sm card print-document invoice-print-area @if (auth()->user()->can('sales.document.watermark') && $organization?->logo) watermark-enabled @endif"
+                class="border-0 shadow-sm card print-document invoice-print-area @if (auth()->user()->can('sales.document.watermark') && $organization?->logo) watermark-enabled @endif @if ($isFullyReturned) fully-returned-invoice @endif"
                 @if ($organization?->logo) style="--invoice-watermark: url('{{ asset('uploads/organizations/' . $organization->logo) }}');" @endif>
                 {{-- print-document হলো সম্পূর্ণ ইনভয়েসের মূল কন্টেন্ট। watermark CSS variable-এ organization logo বসেছে। --}}
+                @if ($isFullyReturned)
+                    {{-- সব পণ্য ফেরত হলে এই overlay screen ও print—দুই জায়গাতেই পুরো ইনভয়েস জুড়ে দেখায়। --}}
+                    <div class="fully-returned-watermark" aria-hidden="true">FULLY RETURNED</div>
+                @endif
                 <div class="p-4 card-body p-md-5">
                     @if (
                         $organization?->logo ||
@@ -150,6 +154,7 @@
                                 </tr>
                             </thead>
                             <tbody>
+                                {{-- সম্পূর্ণ ফেরত item-ও row-তে থাকে; তার নাম দেখিয়ে হিসাবের কলামগুলো শূন্য দেখানো হয়। --}}
                                 @foreach ($invoice->items as $key => $item)
                                     {{-- প্রতিটি ইনভয়েস আইটেম একটি করে table row তৈরি করছে। $key-কে +1 করে ধারাবাহিক ক্রম দেখানো হয়েছে। --}}
                                     <tr>
@@ -170,18 +175,20 @@
                                                 </div>
                                             @endif
                                         </td>
-                                        {{-- sale তৈরির সময় Product-এর selling price sale item-এ snapshot হয়ে invoice-এ দেখায়। --}}
-                                        <td class="text-end">৳{{ number_format($item->unit_price, 2) }}</td>
+                                        {{-- সম্পূর্ণ ফেরতের ক্ষেত্রে মূল বিক্রয়মূল্য না দেখিয়ে শূন্য দেখানো হয়। --}}
+                                        <td class="text-end">৳{{ number_format($item->remaining_quantity > 0 ? $item->unit_price : 0, 2) }}</td>
                                         <td class="text-center">{{ $item->remaining_quantity }}</td>
                                         <td class="text-center">
-                                            {{ $item->product?->quantity_size ?: ($item->product?->stock_unit ?: 'Unit') }}
+                                            {{-- অবশিষ্ট quantity না থাকলে Unit কলামেও 0 দেখানো হয়। --}}
+                                            {{ $item->remaining_quantity > 0 ? ($item->product?->quantity_size ?: ($item->product?->stock_unit ?: 'Unit')) : 0 }}
                                         </td>
                                         <td class="text-end">৳{{ number_format($item->remaining_line_total, 2) }}</td>
                                     </tr>
                                 @endforeach
                                 <tr>
                                     <th colspan="5" class="text-end">Subtotal</th>
-                                    <td class="text-end">৳{{ number_format($invoice->subtotal, 2) }}</td>
+                                    {{-- ফেরতের পর অবশিষ্ট line total থেকে গণনা করা subtotal দেখায়। --}}
+                                    <td class="text-end">৳{{ number_format($displaySubtotal, 2) }}</td>
                                 </tr>
                                 {{-- ছাড় ও করের পরিমাণ শূন্য হলে অপ্রয়োজনীয় সারি প্রিন্টে দেখানো হয় না। --}}
                                 @if ((float) $invoice->discount_amount > 0)
@@ -411,6 +418,30 @@
             white-space: pre-line;
         }
 
+        /* সম্পূর্ণ ফেরত ইনভয়েসে watermark-টি content-এর ওপর থাকে, কিন্তু interaction আটকায় না। */
+        .fully-returned-invoice {
+            position: relative;
+            isolation: isolate;
+        }
+
+        .fully-returned-watermark {
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            color: rgba(220, 53, 69, .16);
+            font-size: clamp(2rem, 8vw, 6rem);
+            font-weight: 800;
+            letter-spacing: .12em;
+            text-align: center;
+            white-space: nowrap;
+            transform: rotate(-35deg);
+            pointer-events: none;
+        }
+
         /* Screen-এ embedded Challan গোপন থাকে; Print button চাপলে শুধু print layout-এ দেখানো হয়। */
         #delivery-challan-print-wrapper {
             display: none;
@@ -498,6 +529,11 @@
             .print-document>.card-body {
                 position: relative;
                 z-index: 1;
+            }
+
+            /* প্রিন্টে fixed overlay প্রতিটি কাগজের পাতাজুড়ে সম্পূর্ণ ফেরতের চিহ্ন রাখে। */
+            .fully-returned-watermark {
+                position: fixed;
             }
 
             /* Challan button থেকে print হলে Invoice আড়াল করে Challan area-টি print করা হয়। */

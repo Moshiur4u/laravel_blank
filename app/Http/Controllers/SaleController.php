@@ -386,10 +386,23 @@ class SaleController extends Controller
     public function invoice($id)
     {
         $invoice = SaleInvoice::with([
+            // Return-এর মোট quantity যোগ করে model-এর remaining_quantity accessor গণনার জন্য আনা হয়।
             'items' => fn($query) => $query->with('product')->withSum('returns as returned_quantity', 'quantity'),
             'customer',
             'employee',
         ])->findOrFail($id);
+        // সব item-এর অবশিষ্ট quantity শূন্য হলে ইনভয়েসে সম্পূর্ণ ফেরতের watermark দেখানো হয়।
+        $isFullyReturned = $invoice->items->isNotEmpty()
+            && $invoice->items->sum(fn (SaleItem $item) => (int) $item->quantity) > 0
+            && $invoice->items->every(fn (SaleItem $item) => $item->remaining_quantity === 0);
+        // ফেরতসহ সব item ইনভয়েসে রাখা হয়, যাতে সম্পূর্ণ ফেরত পণ্যের নাম ও শূন্য মান দেখা যায়।
+        $hasReturnedItems = $invoice->items->contains(
+            fn (SaleItem $item) => (int) ($item->returned_quantity ?? 0) > 0
+        );
+        // ফেরত থাকলে অবশিষ্ট পণ্যের line total-ই প্রদর্শিত subtotal; মূল invoice subtotal audit-এর জন্য অক্ষত থাকে।
+        $displaySubtotal = $hasReturnedItems
+            ? round((float) $invoice->items->sum('remaining_line_total'), 2)
+            : (float) $invoice->subtotal;
         $termsConditions = $invoice->terms_conditions ?: self::DEFAULT_TERMS;
         $amountInWords = $this->amountInWords(
             (float) $invoice->due_amount === 0.0
@@ -397,7 +410,13 @@ class SaleController extends Controller
                 : (float) $invoice->due_amount
         );
 
-        return view('backend.Sales.salesInvoice', compact('invoice', 'termsConditions', 'amountInWords'));
+        return view('backend.Sales.salesInvoice', compact(
+            'invoice',
+            'termsConditions',
+            'amountInWords',
+            'isFullyReturned',
+            'displaySubtotal'
+        ));
     }
 
     public function editInvoice($id)

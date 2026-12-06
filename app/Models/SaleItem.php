@@ -49,6 +49,7 @@ class SaleItem extends Model
 
     public function getRemainingQuantityAttribute(): int
     {
+        // বিক্রিত quantity থেকে ফেরত quantity বাদ দিয়ে শূন্যের নিচে না নামতে সীমা দেওয়া হয়।
         return max((int) $this->quantity - (int) ($this->returned_quantity ?? 0), 0);
     }
 

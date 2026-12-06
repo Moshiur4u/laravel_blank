@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\EmployeePaymentVoucher;
 use App\Models\CustomerLedger;
+use App\Models\ProductReturn;
 use App\Models\SaleInvoice;
 use App\Models\Supplierledger;
 use App\Models\VoucherEntry;
@@ -44,9 +45,7 @@ class DashboardConrtoller extends Controller
                 ->where('invoice_date', '>=', $start)
                 ->where('invoice_date', '<', $end);
 
-            $invoiceRevenue = (clone $invoiceTotals)
-                ->selectRaw('COALESCE(SUM(subtotal - discount_amount + vat_amount + ait_amount), 0) as total')
-                ->value('total');
+            $invoiceRevenue = array_sum($this->invoiceRevenueTotals($start, $end));
             $customerSales = DB::table('customer_ledgers')
                 ->where('entry_type', 'sale')
                 ->where('sale_date', '>=', $start->toDateString())
@@ -101,7 +100,7 @@ class DashboardConrtoller extends Controller
                 ->where('voucher_type', 'debit')
                 ->where(function ($query) {
                     $query->whereNull('voucherable_type')
-                        ->orWhere('voucherable_type', '!=', Supplierledger::class);
+                        ->orWhereNotIn('voucherable_type', [Supplierledger::class, ProductReturn::class]);
                 })
                 ->where(function ($query) {
                     $query->whereNull('expense_income_type')
@@ -109,6 +108,7 @@ class DashboardConrtoller extends Controller
                 })
                 ->sum('amount');
             $expenses = (float) $employeeVoucherTotal + (float) $debitVoucherTotal;
+            // পুরোনো return debit থাকলেও return_amount net revenue-তে বাদ গেছে, তাই profit-এ আবার বাদ নয়।
             $purchaseCosts = (float) $purchaseTotal + (float) $nonSupplierDebitTotal + (float) $employeeVoucherTotal;
             $profit = round(
                 (float) $revenue - $purchaseCosts,
@@ -141,11 +141,11 @@ class DashboardConrtoller extends Controller
             ->map(fn ($total) => (float) $total)
             ->all();
         $dailyTotals = [
-            'invoice_revenue' => $this->dailyTotals('sale_invoices', 'invoice_date', 'subtotal - discount_amount + vat_amount + ait_amount', $chartStart, $yearEnd),
+            'invoice_revenue' => $this->invoiceRevenueTotals($chartStart, $yearEnd),
             'customer_revenue' => $customerRevenueTotals,
             'purchase' => $this->dailyTotals('supplierledgers', 'created_at', 'total', $chartStart, $yearEnd),
             'employee_vouchers' => $this->dailyTotals('employee_payment_vouchers', 'payment_date', 'amount', $chartStart, $yearEnd),
-            'non_supplier_debit_vouchers' => $this->dailyTotals('voucher_entries', 'voucher_date', 'amount', $chartStart, $yearEnd, 'debit', null, null, Supplierledger::class, 'Supplier Payment (%'),
+            'non_supplier_debit_vouchers' => $this->dailyTotals('voucher_entries', 'voucher_date', 'amount', $chartStart, $yearEnd, 'debit', null, null, [Supplierledger::class, ProductReturn::class], 'Supplier Payment (%'),
             'non_customer_credit_vouchers' => $this->dailyTotals('voucher_entries', 'voucher_date', 'amount', $chartStart, $yearEnd, 'credit', null, null, CustomerLedger::class, 'Payment received from customer %'),
         ];
 
@@ -240,6 +240,28 @@ class DashboardConrtoller extends Controller
     }
 
     /**
+     * ইনভয়েসের তারিখ অনুযায়ী আয় থেকে পণ্য ফেরতের অঙ্ক বাদ দিয়ে daily total ফেরায়।
+     */
+    private function invoiceRevenueTotals(Carbon $start, Carbon $end): array
+    {
+        $returnTotalsByInvoice = DB::table('product_returns')
+            ->select('sale_invoice_id')
+            ->selectRaw('SUM(return_amount) as returned_amount')
+            ->groupBy('sale_invoice_id');
+
+        return DB::table('sale_invoices')
+            ->leftJoinSub($returnTotalsByInvoice, 'dashboard_returns', 'dashboard_returns.sale_invoice_id', '=', 'sale_invoices.id')
+            ->where('sale_invoices.invoice_date', '>=', $start)
+            ->where('sale_invoices.invoice_date', '<', $end)
+            ->selectRaw('DATE(sale_invoices.invoice_date) as date_key')
+            ->selectRaw('COALESCE(SUM(sale_invoices.subtotal - sale_invoices.discount_amount + sale_invoices.vat_amount + sale_invoices.ait_amount - COALESCE(dashboard_returns.returned_amount, 0)), 0) as total')
+            ->groupByRaw('DATE(sale_invoices.invoice_date)')
+            ->pluck('total', 'date_key')
+            ->map(fn ($total) => (float) $total)
+            ->all();
+    }
+
+    /**
      * Date-key অনুযায়ী একটি metric aggregate করে chart-এ ব্যবহারের map তৈরি করে।
      */
     private function dailyTotals(
@@ -251,7 +273,7 @@ class DashboardConrtoller extends Controller
         ?string $voucherType = null,
         ?string $filterColumn = null,
         ?string $filterValue = null,
-        ?string $excludedVoucherableType = null,
+        string|array|null $excludedVoucherableType = null,
         ?string $excludedVoucherHeadPattern = null
     ): array {
         $query = DB::table($table)
@@ -267,9 +289,10 @@ class DashboardConrtoller extends Controller
         }
 
         if ($excludedVoucherableType !== null) {
-            $query->where(function ($query) use ($excludedVoucherableType) {
+            $excludedVoucherableTypes = (array) $excludedVoucherableType;
+            $query->where(function ($query) use ($excludedVoucherableTypes) {
                 $query->whereNull('voucherable_type')
-                    ->orWhere('voucherable_type', '!=', $excludedVoucherableType);
+                    ->orWhereNotIn('voucherable_type', $excludedVoucherableTypes);
             });
         }
 

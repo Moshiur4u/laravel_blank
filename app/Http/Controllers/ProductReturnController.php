@@ -281,7 +281,8 @@ class ProductReturnController extends Controller
 
         return redirect()
             ->route('product-returns.index', ['invoice_id' => $productReturn->sale_invoice_id])
-            ->with('success', "Return {$productReturn->return_no} recorded. Stock and invoice balance were updated.");
+            // Return সফল হলে পরের page-এ SweetAlert-এর বাংলা ব্যাখ্যা দেখানোর জন্য message flash করা হয়।
+            ->with('success', 'আপনার এই প্রোডাক্টের ফেরতযোগ্য টাকা Cash in Hand থেকে কমবে। যদি প্রোডাক্টের মূল্য Bank বা MFS-এ পরিশোধ করে থাকেন, তবে Cash Book-এর সংশ্লিষ্ট Bank বা MFS balance থেকে কমবে। ফেরত প্রোডাক্ট Inventory-তে যোগ হয়েছে।');
     }
 
     public function report(Request $request)

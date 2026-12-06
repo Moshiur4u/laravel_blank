@@ -85,7 +85,7 @@ class CombinedVoucherReportController extends Controller
 
         $employeeTotal = (float) $totals->employee_total;
         $debitTotal = (float) $totals->debit_total;
-        // Bank/MFS debit cash হাতে না ধরে শুধু ঐ channel-এর balance কমায়।
+        // Debit-এর payment method অনুযায়ী শুধু Cash in Hand অথবা নির্দিষ্ট Bank/MFS channel কমে।
         $cashDebitTotal = (float) $totals->cash_debit_total;
         $creditTotal = (float) $totals->credit_total;
         // credit যোগ হয়, debit বাদ যায়; count-এ উভয় ধরনের voucher থাকে।
@@ -540,6 +540,11 @@ class CombinedVoucherReportController extends Controller
                 $join->on('voucher_sale_invoices.id', '=', 'voucher_entries.voucherable_id')
                     ->where('voucher_entries.voucherable_type', SaleInvoice::class);
             })
+            ->leftJoin('product_returns as voucher_product_returns', function ($join) {
+                $join->on('voucher_product_returns.id', '=', 'voucher_entries.voucherable_id')
+                    ->where('voucher_entries.voucherable_type', ProductReturn::class);
+            })
+            ->leftJoin('sale_invoices as return_sale_invoices', 'return_sale_invoices.id', '=', 'voucher_product_returns.sale_invoice_id')
             ->whereBetween(DB::raw('DATE(voucher_entries.voucher_date)'), [$startDate, $endDate])
             ->select('voucher_entries.voucher_date as report_date')
             ->addSelect('voucher_entries.id as voucher_id')
@@ -554,12 +559,13 @@ class CombinedVoucherReportController extends Controller
             ->addSelect('voucher_entries.description')
             ->addSelect('voucher_entries.voucherable_type')
             ->addSelect('voucher_entries.voucherable_id')
-            // Voucher head এবং পুরোনো receipt-এর method দিয়ে Bank/MFS card-এর channel নির্ধারণ করে।
+            // Voucher head, পুরোনো receipt এবং return-এর মূল invoice-এর method দিয়ে Bank/MFS channel নির্ধারণ হয়।
             ->selectRaw(
                 "CASE " .
                 "WHEN voucher_entries.expense_income_type IN ('CashAtBank', 'Bank Transaction') THEN 'bank' " .
                 "WHEN voucher_entries.expense_income_type IN ('MFS', 'MFS Transaction') THEN 'mfs' " .
                 "WHEN voucher_entries.expense_income_type = 'Cash' THEN 'cash' " .
+                "WHEN voucher_product_returns.id IS NOT NULL THEN return_sale_invoices.payment_method " .
                 "WHEN EXISTS (SELECT 1 FROM customer_ledger_payments AS child_payments " .
                 "WHERE child_payments.customer_ledger_id = voucher_customer_ledgers.id " .
                 "AND child_payments.payment_date = voucher_entries.voucher_date " .
@@ -576,7 +582,13 @@ class CombinedVoucherReportController extends Controller
         $query = DB::query()->fromSub($employeeVouchers->unionAll($generalVouchers), 'combined_vouchers');
 
         if ($voucherSearch !== null && $voucherSearch !== '') {
-            $query->where('voucher_code', 'like', '%'.$voucherSearch.'%');
+            $searchTerm = '%'.$voucherSearch.'%';
+            // Voucher code ছাড়াও invoice reference ও description খুঁজে return Debit দ্রুত পাওয়া যায়।
+            $query->where(function (Builder $searchQuery) use ($searchTerm) {
+                $searchQuery->where('voucher_code', 'like', $searchTerm)
+                    ->orWhere('reference', 'like', $searchTerm)
+                    ->orWhere('description', 'like', $searchTerm);
+            });
         }
 
         if ($createdBy !== null) {

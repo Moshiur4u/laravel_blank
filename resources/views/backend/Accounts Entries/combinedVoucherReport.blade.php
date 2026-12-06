@@ -69,9 +69,10 @@
                                 value="{{ $endDate }}">
                         </div>
                         <div class="col-md-3">
-                            <label for="voucher" class="form-label">Voucher No.</label>
+                            <label for="voucher" class="form-label">Voucher No. / Invoice No.</label>
+                            {{-- Voucher code ছাড়াও invoice number বা reference দিয়ে entry খুঁজে পাওয়া যায়। --}}
                             <input type="text" name="voucher" id="voucher" class="form-control" maxlength="100"
-                                value="{{ $voucherSearch }}" placeholder="Search voucher number">
+                                value="{{ $voucherSearch }}" placeholder="Search voucher, invoice, or reference">
                         </div>
                         <div class="col-md-3">
                             <label for="created_by" class="form-label">Created by</label>

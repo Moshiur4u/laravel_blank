@@ -18,7 +18,17 @@
             </div>
 
             @if (session('success'))
-                <div class="alert alert-success" role="status">{{ session('success') }}</div>
+                <script>
+                    // সফল রিটার্নের বাংলা বার্তাটি SweetAlert popup-এ দেখানো হয়।
+                    window.addEventListener('DOMContentLoaded', function() {
+                        window.Swal.fire({
+                            title: 'প্রোডাক্ট রিটার্ন সফলভাবে সম্পন্ন হয়েছে',
+                            text: @json(session('success')),
+                            icon: 'success',
+                            confirmButtonText: 'ঠিক আছে'
+                        });
+                    });
+                </script>
             @endif
             @if ($errors->any())
                 <div class="alert alert-danger" role="alert">

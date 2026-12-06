@@ -29,6 +29,8 @@ test('product returns restore stock and proportionally adjust due and refund vou
         Permission::findOrCreate('customer.ledger', 'web'),
         Permission::findOrCreate('voucher.edit', 'web'),
         Permission::findOrCreate('voucher.delete', 'web'),
+        Permission::findOrCreate('voucher.report.view', 'web'),
+        Permission::findOrCreate('Dashboard', 'web'),
     ]);
     $customer = Customer::create([
         'name' => 'Return Test Customer',
@@ -61,6 +63,7 @@ test('product returns restore stock and proportionally adjust due and refund vou
         'total_amount' => 198,
         'amount_paid' => 50,
         'due_amount' => 148,
+        'payment_method' => 'mfs',
     ]);
     $walkInInvoice = SaleInvoice::create([
         'invoice_no' => 'INV-WALK-IN-TEST',
@@ -92,7 +95,7 @@ test('product returns restore stock and proportionally adjust due and refund vou
         'employee_id' => $user->id,
         'received_by' => $user->id,
         'entry_type' => 'sale',
-        'payment_method' => 'cash',
+        'payment_method' => 'mfs',
         'sale_date' => today(),
         'invoice_no' => $invoice->invoice_no,
         'product_name' => $product->productName.' × 2',
@@ -105,11 +108,11 @@ test('product returns restore stock and proportionally adjust due and refund vou
     ]);
     VoucherEntry::createWithCode([
         'voucher_type' => 'credit',
-        'expense_income_type' => $customer->name,
+        'expense_income_type' => 'MFS Transaction',
         'voucher_date' => today(),
         'amount' => '50.00',
         'reference' => $invoice->invoice_no,
-        'description' => 'Invoice payment',
+        'description' => 'Payment received from customer '.$customer->name,
         'created_by' => $user->id,
         'created_by_name' => $user->name,
         'voucherable_type' => CustomerLedger::class,
@@ -142,7 +145,13 @@ test('product returns restore stock and proportionally adjust due and refund vou
             'return_date' => today()->toDateString(),
             'reason' => 'First partial return',
         ])
-        ->assertRedirect(route('product-returns.index', ['invoice_id' => $invoice->id]));
+        ->assertRedirect(route('product-returns.index', ['invoice_id' => $invoice->id]))
+        ->assertSessionHas('success', 'আপনার এই প্রোডাক্টের ফেরতযোগ্য টাকা Cash in Hand থেকে কমবে। যদি প্রোডাক্টের মূল্য Bank বা MFS-এ পরিশোধ করে থাকেন, তবে Cash Book-এর সংশ্লিষ্ট Bank বা MFS balance থেকে কমবে। ফেরত প্রোডাক্ট Inventory-তে যোগ হয়েছে।');
+    $this->actingAs($user)
+        ->get(route('product-returns.index', ['invoice_id' => $invoice->id]))
+        ->assertOk()
+        ->assertSee('window.Swal.fire', false)
+        ->assertSee('প্রোডাক্ট রিটার্ন সফলভাবে সম্পন্ন হয়েছে');
 
     $firstReturn = ProductReturn::query()->latest('id')->firstOrFail();
     expect((float) $firstReturn->return_amount)->toBe(99.0)
@@ -160,6 +169,17 @@ test('product returns restore stock and proportionally adjust due and refund vou
         ->assertJsonPath('customer.ledger.0.items.0.name', 'Return Test Product')
         ->assertJsonPath('customer.ledger.0.items.0.quantity', 2)
         ->assertJsonPath('customer.ledger.0.items.0.returned_quantity', 1);
+    // আংশিক ফেরতের পর অবশিষ্ট এককটি ইনভয়েসে থাকা উচিত।
+    $this->actingAs($user)
+        ->get(route('sales.invoice', $invoice->id))
+        ->assertOk()
+        ->assertViewHas('isFullyReturned', false)
+        ->assertViewHas('invoice', fn (SaleInvoice $viewInvoice) => $viewInvoice->items->count() === 1
+            && $viewInvoice->items->first()->remaining_quantity === 1)
+        ->assertViewHas('displaySubtotal', 100.0)
+        ->assertSee('Return Test Product')
+        ->assertSeeInOrder(['Subtotal', '৳100.00'])
+        ->assertDontSee('FULLY RETURNED');
     $this->actingAs($user)
         ->get(route('sales.report', [
             'start_date' => today()->toDateString(),
@@ -197,6 +217,17 @@ test('product returns restore stock and proportionally adjust due and refund vou
         ->assertOk()
         ->assertJsonPath('customer.ledger.0.items.0.quantity', 2)
         ->assertJsonPath('customer.ledger.0.items.0.returned_quantity', 2);
+    // পুরো quantity ফেরত হলেও পণ্যের row থাকে; পরিচিতির জন্য নাম থাকে এবং চারটি মান শূন্য হয়।
+    $this->actingAs($user)
+        ->get(route('sales.invoice', $invoice->id))
+        ->assertOk()
+        ->assertViewHas('isFullyReturned', true)
+        ->assertViewHas('invoice', fn (SaleInvoice $viewInvoice) => $viewInvoice->items->count() === 1
+            && $viewInvoice->items->first()->remaining_quantity === 0)
+        ->assertViewHas('displaySubtotal', 0.0)
+        ->assertSeeInOrder(['Return Test Product', '৳0.00', '0', '0', '৳0.00', 'Subtotal', '৳0.00'])
+        ->assertSee('FULLY RETURNED')
+        ->assertSee('fully-returned-watermark');
     $this->actingAs($user)
         ->get(route('sales.report', [
             'start_date' => today()->toDateString(),
@@ -208,6 +239,12 @@ test('product returns restore stock and proportionally adjust due and refund vou
         ->assertViewHas('topProducts', fn ($topProducts) => $topProducts->sum('quantity_sold') === 0);
 
     $this->assertDatabaseHas('voucher_entries', [
+        'voucher_type' => 'credit',
+        'amount' => '50.00',
+        'voucherable_type' => CustomerLedger::class,
+        'voucherable_id' => $ledger->id,
+    ]);
+    $this->assertDatabaseHas('voucher_entries', [
         'voucher_type' => 'debit',
         'amount' => '50.00',
         'reference' => $lastReturn->return_no,
@@ -215,6 +252,40 @@ test('product returns restore stock and proportionally adjust due and refund vou
         'voucherable_id' => $lastReturn->id,
     ]);
     $refundVoucher = VoucherEntry::query()->where('reference', $lastReturn->return_no)->firstOrFail();
+    $this->actingAs($user)
+        ->get(route('voucher-report.combined', [
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ]))
+        ->assertOk()
+        ->assertViewHas('mfsVoucherCount', 2)
+        ->assertViewHas('debitVoucherCount', 1)
+        ->assertViewHas('mfsTotal', 0.0)
+        ->assertViewHas('cashAtBankTotal', 0.0)
+        ->assertViewHas('bankMfsTotal', 0.0)
+        ->assertViewHas('debitTotal', 50.0)
+        ->assertViewHas('cashInHandTotal', 0.0);
+    // Cash Book-এর invoice নম্বর filter-এ ফেরত Debit row-টিও খুঁজে পাওয়া যায়।
+    $this->actingAs($user)
+        ->get(route('voucher-report.combined', [
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+            'voucher' => $invoice->invoice_no,
+        ]))
+        ->assertOk()
+        ->assertViewHas('vouchers', fn ($vouchers) => $vouchers->getCollection()
+            ->contains(fn ($voucher) => (int) $voucher->voucher_id === $refundVoucher->id));
+    // মূল Credit gross থাকে; Refund Debit MFS-এ যায় এবং Cash in Hand-এ দ্বিতীয়বার বাদ পড়ে না।
+    // সম্পূর্ণ ফেরতের return_amount dashboard-এর বর্তমান invoice-period revenue থেকেও বাদ যায়।
+    $this->actingAs($user)
+        ->get(route('dashboardbody'))
+        ->assertOk()
+        ->assertViewHas('metrics', fn (array $metrics) => $metrics['daily']['revenue'] === 0.0
+            && $metrics['monthly']['revenue'] === 0.0
+            && $metrics['daily']['profit'] === 0.0
+            && $metrics['monthly']['profit'] === 0.0)
+        ->assertViewHas('profitChart', fn (array $chart) => $chart['daily']['revenue'] === [0.0]
+            && $chart['daily']['profit'] === [0.0]);
 
     $this->actingAs($user)
         ->put(route('voucher-report.combined.update', ['debit', $refundVoucher->id]), [
@@ -244,6 +315,107 @@ test('product returns restore stock and proportionally adjust due and refund vou
     expect((float) $product->fresh()->unit)->toBe(10.0);
     $this->assertDatabaseMissing('product_returns', ['sale_invoice_id' => $invoice->id]);
     $this->assertDatabaseMissing('voucher_entries', ['reference' => $lastReturn->return_no]);
+});
+
+// Cash, Bank ও MFS refund-এ সংশ্লিষ্ট channel-এর Debit voucher Cash Book-এ দেখায়।
+test('product returns add a debit voucher to the original cash bank or mfs channel', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+    $user->givePermissionTo([
+        Permission::findOrCreate('product.return', 'web'),
+        Permission::findOrCreate('voucher.report.view', 'web'),
+        Permission::findOrCreate('Dashboard', 'web'),
+    ]);
+    $categoryId = DB::table('product_categories')->insertGetId(['category_name' => 'Return Channel Category']);
+    $brandId = DB::table('brands')->insertGetId(['name' => 'Return Channel Brand']);
+    $product = Product::create([
+        'productName' => 'Return Channel Product',
+        'product_categorie_id' => $categoryId,
+        'brand_id' => $brandId,
+        'price' => 50,
+        'unit' => '3',
+        'stock_unit' => 'Unit',
+    ]);
+
+    foreach (['cash', 'bank', 'mfs'] as $paymentMethod) {
+        $invoice = SaleInvoice::create([
+            'invoice_no' => 'RETURN-CHANNEL-'.strtoupper($paymentMethod),
+            'user_id' => $user->id,
+            'invoice_date' => now(),
+            'subtotal' => 50,
+            'discount_amount' => 0,
+            'vat_amount' => 0,
+            'ait_amount' => 0,
+            'previous_due' => 0,
+            'total_amount' => 50,
+            'amount_paid' => 50,
+            'due_amount' => 0,
+            'payment_method' => $paymentMethod,
+        ]);
+        VoucherEntry::createWithCode([
+            'voucher_type' => 'credit',
+            'expense_income_type' => VoucherEntry::salesPaymentHead($paymentMethod),
+            'voucher_date' => today(),
+            'amount' => '50.00',
+            'reference' => $invoice->invoice_no,
+            'description' => 'Payment received from customer Return Channel Customer',
+            'created_by' => $user->id,
+            'created_by_name' => $user->name,
+            'voucherable_type' => SaleInvoice::class,
+            'voucherable_id' => $invoice->id,
+        ]);
+        $saleItem = SaleItem::create([
+            'sale_invoice_id' => $invoice->id,
+            'product_id' => $product->id,
+            'product_name' => $product->productName,
+            'quantity' => 1,
+            'unit_price' => 50,
+            'line_total' => 50,
+        ]);
+        $this->actingAs($user)
+            ->post(route('product-returns.store'), [
+                'sale_item_id' => $saleItem->id,
+                'quantity' => 1,
+                'return_date' => today()->toDateString(),
+            ])
+            ->assertRedirect(route('product-returns.index', ['invoice_id' => $invoice->id]));
+
+        $this->assertDatabaseHas('voucher_entries', [
+            'voucher_type' => 'credit',
+            'amount' => '50.00',
+            'voucherable_type' => SaleInvoice::class,
+            'voucherable_id' => $invoice->id,
+        ]);
+        $productReturn = ProductReturn::query()
+            ->where('sale_invoice_id', $invoice->id)
+            ->firstOrFail();
+        $this->assertDatabaseHas('voucher_entries', [
+            'voucher_type' => 'debit',
+            'amount' => '50.00',
+            'voucherable_type' => ProductReturn::class,
+            'voucherable_id' => $productReturn->id,
+        ]);
+    }
+
+    $this->actingAs($user)
+        ->get(route('voucher-report.combined', [
+            'from_date' => today()->toDateString(),
+            'to_date' => today()->toDateString(),
+        ]))
+        ->assertOk()
+        ->assertViewHas('creditVoucherCount', 1)
+        ->assertViewHas('creditTotal', 50.0)
+        ->assertViewHas('debitVoucherCount', 3)
+        ->assertViewHas('debitTotal', 150.0)
+        ->assertViewHas('cashInHandTotal', 0.0)
+        ->assertViewHas('cashAtBankTotal', 0.0)
+        ->assertViewHas('mfsTotal', 0.0);
+    // Credit gross থাকে, Debit ফেরতটিকে channel-এর Cash Book balance-এ একবার বাদ দেয়।
+    $this->actingAs($user)
+        ->get(route('dashboardbody'))
+        ->assertOk()
+        ->assertViewHas('metrics', fn (array $metrics) => $metrics['daily']['revenue'] === 0.0
+            && $metrics['daily']['profit'] === 0.0
+            && $metrics['monthly']['profit'] === 0.0);
 });
 
 test('sales invoice customer ledger lookup shows only invoices with outstanding due', function () {
