@@ -313,7 +313,7 @@
                             <thead class="table-light">
                                 <tr>
                                     <th>Date</th>
-                                    <th>Voucher No.</th>
+                                    <th class="voucher-number-column">Voucher No.</th>
                                     <th>Type</th>
                                     <th>Head</th>
                                     <th class="text-end">Debit</th>
@@ -335,6 +335,11 @@
                                         );
                                         $editFormId =
                                             'voucher-edit-' . $voucher->voucher_category . '-' . $voucher->voucher_id;
+                                        $fullVoucherCode = $voucher->voucher_code ?: '—';
+                                        $voucherCodeParts = explode('-', $fullVoucherCode);
+                                        $shortVoucherCode = count($voucherCodeParts) > 2
+                                            ? $voucherCodeParts[0] . '-' . $voucherCodeParts[count($voucherCodeParts) - 1]
+                                            : $fullVoucherCode;
                                     @endphp
                                     <tr data-voucher-row data-voucher-form-id="{{ $editFormId }}"
                                         data-voucher-category="{{ $voucher->voucher_category }}">
@@ -370,8 +375,16 @@
                                                 @endcanany
                                             @endif
                                         </td>
-                                        <td class="fw-semibold">
-                                            <span data-voucher-display>{{ $voucher->voucher_code ?: '—' }}</span>
+                                        <td class="fw-semibold voucher-number-column">
+                                            {{-- Screen-এ prefix ও শেষের sequence দেখায়; hover-এ পূর্ণ code পাওয়া যায়। --}}
+                                            <span data-voucher-display class="voucher-number-short"
+                                                title="{{ $fullVoucherCode }}"
+                                                aria-label="Voucher number {{ $fullVoucherCode }}">
+                                                {{ $shortVoucherCode }}
+                                            </span>
+                                            <span data-voucher-display class="voucher-number-full">
+                                                {{ $fullVoucherCode }}
+                                            </span>
                                         </td>
                                         <td>
                                             <span data-voucher-display>
@@ -646,6 +659,25 @@
     </div>
 
     <style>
+        /* Screen table-এ লম্বা voucher number-কে ellipsis দিয়ে সংক্ষিপ্ত করে। */
+        .voucher-number-column {
+            width: 110px;
+            max-width: 110px;
+        }
+
+        .voucher-number-short {
+            display: inline-block;
+            max-width: 100px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            vertical-align: bottom;
+        }
+
+        .voucher-number-full {
+            display: none;
+        }
+
         @media print {
 
             header,
@@ -691,6 +723,20 @@
                 font-size: 9pt;
                 overflow-wrap: anywhere;
                 white-space: normal !important;
+            }
+
+            /* Print copy-তে short code-এর বদলে সম্পূর্ণ voucher number দেখায়। */
+            .voucher-number-column {
+                width: auto;
+                max-width: none;
+            }
+
+            .print-report .voucher-number-short {
+                display: none !important;
+            }
+
+            .print-report .voucher-number-full {
+                display: inline !important;
             }
 
             .print-report thead {
