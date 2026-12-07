@@ -144,6 +144,7 @@
                                         <div class="text-center flex-fill">
                                             <div
                                                 class="mb-2 fs-5 fw-bold {{ $cashInHandTotal >= 0 ? 'text-success' : 'text-danger' }}">
+                                                {{-- Head Bank-এর Debit-এ হাতে আসা টাকা-সহ controller-এর Cash in Hand balance দেখায়। --}}
                                                 ৳{{ number_format($cashInHandTotal, 2) }}
                                             </div>
                                         </div>
@@ -162,6 +163,7 @@
                                                 <div class="text-center flex-fill">
                                                     <div class="text-muted">Bank</div>
                                                     <div class="fs-5 fw-bold text-primary">
+                                                        {{-- Controller-এর signed total-এ Bank Debit বাদ এবং Bank Credit যোগ হয়ে এখানে দেখায়। --}}
                                                         ৳{{ number_format($cashAtBankTotal, 2) }}
                                                     </div>
                                                 </div>
@@ -334,10 +336,12 @@
                                         $editFormId =
                                             'voucher-edit-' . $voucher->voucher_category . '-' . $voucher->voucher_id;
                                     @endphp
-                                    <tr data-voucher-row data-voucher-form-id="{{ $editFormId }}">
+                                    <tr data-voucher-row data-voucher-form-id="{{ $editFormId }}"
+                                        data-voucher-category="{{ $voucher->voucher_category }}">
                                         <td>
                                             @if (!$isReturnVoucher)
                                                 @canany(['voucher.edit', 'reports.all_access'])
+                                                    {{-- Modal-এ বর্তমান মান এবং update URL বসানোর উৎস হিসেবে form-টি hidden থাকে। --}}
                                                     <form id="{{ $editFormId }}" method="POST"
                                                         action="{{ route('voucher-report.combined.update', [$voucher->voucher_category, $voucher->voucher_id]) }}"
                                                         class="d-none">
@@ -507,16 +511,9 @@
                                             @else
                                                 <div class="flex-wrap gap-1 d-flex align-items-start">
                                                     @canany(['voucher.edit', 'reports.all_access'])
-                                                        {{-- Edit চালু করলে একই row-এর data cell-এ input দেখা যায়। --}}
+                                                        {{-- Edit button চাপলে নির্বাচিত voucher-এর modal form খোলে। --}}
                                                         <button type="button" class="btn btn-sm btn-outline-primary"
                                                             data-voucher-edit>Edit</button>
-                                                        <div class="gap-1 d-none d-flex voucher-inline-actions"
-                                                            data-voucher-actions>
-                                                            <button type="submit" form="{{ $editFormId }}"
-                                                                class="btn btn-sm btn-primary">Save</button>
-                                                            <button type="button" class="btn btn-sm btn-outline-secondary"
-                                                                data-voucher-cancel>Cancel</button>
-                                                        </div>
                                                     @endcanany
                                                     @canany(['voucher.delete', 'reports.all_access'])
                                                         {{-- কিস্তির voucher মুছলে শুধু সেই কিস্তির due ফেরে; initial sale voucher মুছলে invoice void হয়। --}}
@@ -564,6 +561,87 @@
                     </div> {{-- voucher entry count block শেষ করে। --}}
                 </div>
             </div>
+            @canany(['voucher.edit', 'reports.all_access'])
+                {{-- সব row-এর জন্য একই modal ব্যবহার করে; Edit click-এ নির্বাচিত row-এর data বসে। --}}
+                <div class="modal fade no-print" id="voucherEditModal" tabindex="-1"
+                    aria-labelledby="voucherEditModalTitle" aria-hidden="true">
+                    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title" id="voucherEditModalTitle">Edit Voucher</h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal"
+                                    aria-label="Close"></button>
+                            </div>
+                            <form id="voucherEditModalForm" class="modal-body" method="POST" action="#">
+                                @csrf
+                                @method('PUT')
+                                <input type="hidden" name="from_date" value="{{ $startDate }}">
+                                <input type="hidden" name="to_date" value="{{ $endDate }}">
+                                <input type="hidden" name="voucher" value="{{ $voucherSearch }}">
+                                <input type="hidden" name="created_by" value="{{ $selectedCreator }}">
+                                <div class="mb-3">
+                                    <label for="voucherModalDate" class="form-label">Date</label>
+                                    <input type="date" name="voucher_date" id="voucherModalDate"
+                                        class="form-control" required>
+                                </div>
+                                <div class="row g-3" data-voucher-modal-fields="voucher">
+                                    <div class="col-md-6">
+                                        <label for="voucherModalType" class="form-label">Voucher Type</label>
+                                        <select name="voucher_type" id="voucherModalType" class="form-select"
+                                            required disabled>
+                                            @foreach ($voucherTypes as $type => $label)
+                                                <option value="{{ $type }}">{{ $label }}</option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="voucherModalHead" class="form-label">Voucher Head</label>
+                                        <select name="expense_income_type" id="voucherModalHead"
+                                            class="form-select" required disabled></select>
+                                    </div>
+                                    <div class="col-12">
+                                        <label for="voucherModalDescription" class="form-label">Description</label>
+                                        <textarea name="description" id="voucherModalDescription" rows="2"
+                                            class="form-control" maxlength="2000" disabled></textarea>
+                                    </div>
+                                </div>
+                                <div class="row g-3 d-none" data-voucher-modal-fields="employee">
+                                    <div class="col-md-6">
+                                        <label for="voucherModalExpenseType" class="form-label">Expense Type</label>
+                                        <select name="expense_type" id="voucherModalExpenseType"
+                                            class="form-select" required disabled></select>
+                                    </div>
+                                    <div class="col-12">
+                                        <label for="voucherModalNotes" class="form-label">Notes</label>
+                                        <textarea name="notes" id="voucherModalNotes" rows="2"
+                                            class="form-control" maxlength="2000" disabled></textarea>
+                                    </div>
+                                </div>
+                                <div class="mt-3">
+                                    <label for="voucherModalAmount" class="form-label">Amount (৳)</label>
+                                    <input type="number" name="amount" id="voucherModalAmount"
+                                        class="form-control" min="0.01" max="9999999999.99" step="0.01"
+                                        required>
+                                </div>
+                                <div class="mt-3">
+                                    <label for="voucherModalReference" class="form-label">Reference</label>
+                                    <input type="text" name="reference" id="voucherModalReference"
+                                        class="form-control" maxlength="100">
+                                </div>
+                            </form>
+                            {{-- Scrollable modal-এ footer form-এর বাইরে রাখে, যাতে submit button clip না হয়। --}}
+                            <div class="modal-footer d-flex flex-wrap gap-1 align-items-start"
+                                data-voucher-actions>
+                                <button type="button" class="btn btn-outline-secondary"
+                                    data-bs-dismiss="modal">Cancel</button>
+                                <button type="submit" form="voucherEditModalForm" class="btn btn-primary">
+                                    Save Changes
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            @endcanany
         </div>
     </div>
 
@@ -668,77 +746,81 @@
 
 @section('scripts')
     <script>
-        function moveVoucherAmountInput(row) {
-            const amountInput = row.querySelector('[data-voucher-amount]');
-            const voucherType = row.querySelector('[data-voucher-type]');
-            if (!amountInput) {
-                return;
-            }
+        const voucherEditModalElement = document.getElementById('voucherEditModal');
+        const voucherEditModalForm = document.getElementById('voucherEditModalForm');
+        const voucherToday = @json(today()->toDateString());
 
-            const amountColumn = voucherType ? voucherType.value : 'debit';
-            const target = row.querySelector('[data-voucher-amount-slot="' + amountColumn + '"]');
-            if (target) {
-                target.appendChild(amountInput);
-            }
+        function copyVoucherOptions(source, target) {
+            target.innerHTML = '';
+            Array.from(source.options).forEach(function(option) {
+                target.appendChild(option.cloneNode(true));
+            });
+            target.value = source.value;
         }
 
-        function setVoucherRowEditing(row, editing) {
-            const form = document.getElementById(row.dataset.voucherFormId);
-            if (!form) {
-                console.error('The inline voucher edit form is unavailable.');
+        // নির্বাচিত row-এর hidden form থেকে তথ্য নিয়ে modal form-এ বসায়।
+        function openVoucherEditModal(row) {
+            const sourceForm = document.getElementById(row.dataset.voucherFormId);
+            if (!sourceForm || !voucherEditModalElement || !voucherEditModalForm) {
+                console.error('The voucher edit form or modal is unavailable.');
                 return;
             }
 
-            if (!editing) {
-                form.reset();
-            }
+            const isEmployee = row.dataset.voucherCategory === 'employee';
+            const sourceValue = function(name) {
+                const field = sourceForm.elements.namedItem(name);
+                return field ? field.value : '';
+            };
+            const dateName = isEmployee ? 'payment_date' : 'voucher_date';
+            const sourceDate = sourceForm.elements.namedItem(dateName);
+            const modalDate = voucherEditModalForm.elements.namedItem('voucher_date');
+            const modalAmount = voucherEditModalForm.elements.namedItem('amount');
+            const modalReference = voucherEditModalForm.elements.namedItem('reference');
 
-            row.querySelectorAll('[data-voucher-display]').forEach(function(element) {
-                element.classList.toggle('d-none', editing);
+            voucherEditModalForm.action = sourceForm.action;
+            modalDate.name = dateName;
+            modalDate.value = sourceDate ? sourceDate.value : '';
+            modalDate.max = isEmployee ? voucherToday : '';
+            modalAmount.value = sourceValue('amount');
+            modalReference.value = sourceValue('reference');
+
+            ['from_date', 'to_date', 'voucher', 'created_by'].forEach(function(name) {
+                voucherEditModalForm.elements.namedItem(name).value = sourceValue(name);
             });
-            row.querySelectorAll('[data-voucher-control]').forEach(function(element) {
-                element.classList.toggle('d-none', !editing);
+
+            // voucher category অনুযায়ী modal-এ কেবল প্রাসঙ্গিক field সক্রিয় রাখে।
+            voucherEditModalElement.querySelectorAll('[data-voucher-modal-fields]').forEach(function(section) {
+                const isVisible = section.dataset.voucherModalFields === (isEmployee ? 'employee' : 'voucher');
+                section.classList.toggle('d-none', !isVisible);
+                section.querySelectorAll('input, select, textarea').forEach(function(field) {
+                    field.disabled = !isVisible;
+                });
             });
 
-            const editButton = row.querySelector('[data-voucher-edit]');
-            const editActions = row.querySelector('[data-voucher-actions]');
-            if (editButton) {
-                editButton.classList.toggle('d-none', editing);
-            }
-            if (editActions) {
-                editActions.classList.toggle('d-none', !editing);
+            if (isEmployee) {
+                const sourceExpenseType = sourceForm.elements.namedItem('expense_type');
+                const modalExpenseType = voucherEditModalForm.elements.namedItem('expense_type');
+                const modalNotes = voucherEditModalForm.elements.namedItem('notes');
+                copyVoucherOptions(sourceExpenseType, modalExpenseType);
+                modalNotes.value = sourceValue('notes');
+                modalNotes.required = modalExpenseType.value === 'other';
+            } else {
+                const sourceVoucherType = sourceForm.elements.namedItem('voucher_type');
+                const sourceHead = sourceForm.elements.namedItem('expense_income_type');
+                const modalHead = voucherEditModalForm.elements.namedItem('expense_income_type');
+                voucherEditModalForm.elements.namedItem('voucher_type').value = sourceVoucherType.value;
+                copyVoucherOptions(sourceHead, modalHead);
+                voucherEditModalForm.elements.namedItem('description').value = sourceValue('description');
             }
 
-            const expenseType = row.querySelector('[data-voucher-expense-type]');
-            const notes = row.querySelector('[data-voucher-notes]');
-            if (expenseType && notes) {
-                notes.required = expenseType.value === 'other';
+            if (typeof window.bootstrap?.Modal !== 'function') {
+                console.error('Bootstrap modal support is unavailable.');
+                window.alert('The edit window could not be opened. Please reload the page and try again.');
+                return;
             }
 
-            moveVoucherAmountInput(row);
+            window.bootstrap.Modal.getOrCreateInstance(voucherEditModalElement).show();
         }
-
-        document.addEventListener('change', function(event) {
-            if (!(event.target instanceof Element)) {
-                return;
-            }
-
-            const row = event.target.closest('[data-voucher-row]');
-            if (!row) {
-                return;
-            }
-
-            if (event.target.matches('[data-voucher-type]')) {
-                moveVoucherAmountInput(row);
-            }
-
-            if (event.target.matches('[data-voucher-expense-type]')) {
-                const notes = row.querySelector('[data-voucher-notes]');
-                if (notes) {
-                    notes.required = event.target.value === 'other';
-                }
-            }
-        });
 
         document.addEventListener('click', function(event) {
             if (!(event.target instanceof Element)) {
@@ -749,16 +831,7 @@
             if (editButton) {
                 const row = editButton.closest('[data-voucher-row]');
                 if (row) {
-                    setVoucherRowEditing(row, true);
-                }
-                return;
-            }
-
-            const cancelButton = event.target.closest('[data-voucher-cancel]');
-            if (cancelButton) {
-                const row = cancelButton.closest('[data-voucher-row]');
-                if (row) {
-                    setVoucherRowEditing(row, false);
+                    openVoucherEditModal(row);
                 }
                 return;
             }

@@ -188,6 +188,10 @@ test('bank checkout creates a Bank Transaction voucher and the cashbook groups b
         ->assertSee('name="voucher_type"', false)
         ->assertSee('data-voucher-row', false)
         ->assertSee('data-voucher-edit', false)
+        // Edit button-এর modal এবং modal form report page-এ render হয় যাচাই করে।
+        ->assertSee('id="voucherEditModal"', false)
+        ->assertSee('id="voucherEditModalForm"', false)
+        ->assertSee('form="voucherEditModalForm"', false)
         ->assertSee('data-voucher-actions', false)
         ->assertSee('class="d-flex flex-wrap gap-1 align-items-start"', false)
         ->assertSee('data-voucher-amount-slot="credit"', false)

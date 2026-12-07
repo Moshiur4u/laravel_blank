@@ -46,8 +46,8 @@ $createdBy = isset($filters['created_by']) ? (int) $filters['created_by'] : null
 
 - `index()` filter validate করে, Employee ও General voucher query একত্র করে, summary totals বের করে এবং ৩০টি row করে paginate করে।
 - `combinedVoucherQuery()` দুই source-কে একই column shape-এ সাজিয়ে `UNION ALL` করে। Employee-এর তারিখ `payment_date`; General voucher-এর তারিখ `voucher_date`।
-- Bank/MFS channel voucher head থেকে এবং পুরোনো customer receipt হলে ledger payment method থেকে নির্ধারিত হয়।
-- Cash-at-Bank/MFS total-এ Debit-কে negative এবং Credit-কে positive ধরা হয়; Cash in Hand-এর হিসাবেও Bank/MFS Debit বাদ থাকে।
+- Bank/MFS channel voucher head থেকে এবং পুরোনো customer receipt হলে ledger payment method থেকে নির্ধারিত হয়। `Bank`, `Bank- Debit` ও `Bank- Credit` account-ও Bank channel হিসেবে চেনা হয়।
+- Cash-at-Bank/MFS total-এ Debit-কে negative এবং Credit-কে positive ধরা হয়। `Bank` head-এর Debit Cash at Bank থেকে কমে এবং একই amount Cash in Hand-এ যোগ হয়।
 - `update()` Employee ও General voucher-এর validation/transaction আলাদা করে। Linked ledger amount/type বদলালে payment, due এবং reversal snapshot নিরাপদে সমন্বয় করে।
 - `destroy()` Employee voucher মুছে; General voucher হলে customer/supplier payment rollback করে। Initial sale voucher হলে `SaleInvoiceVoidService` ব্যবহার করে invoice void করতে পারে।
 - `export()` একই filters ব্যবহার করে CSV summary ও voucher rows লেখে।
@@ -69,6 +69,11 @@ $query = DB::query()->fromSub(
     'combined_vouchers'
 ); // একই columns-এ সাজানো দুই source-কে একটি report query করে।
 ```
+
+Voucher entry-তে account name `Bank- Debit` হলে `voucher_type = debit`-এর amount Cash at Bank থেকে বাদ যায়; `Bank- Credit` অথবা `Bank` head-এ `voucher_type = credit` হলে amount Cash at Bank-এ যোগ হয়। `Bank` head-এ `voucher_type = debit` হলে amount Cash at Bank থেকে বাদ যায় এবং একই amount Cash in Hand-এ যোগ হয়। Controller-এর CASE mapping এই account-গুলোকে `bank` payment method দেয়; shared report query screen ও CSV summary-তে ব্যবহৃত হওয়ায় দুই জায়গাতেই signed amount একই থাকে।
+
+Blade-এ আলাদা হিসাব করা হয়নি; controller থেকে আসা signed `$cashAtBankTotal`-ই Bank summary-তে দেখানো হয়। তাই view কেবল প্রদর্শন করে, গণনার নিয়ম এক জায়গায় থাকে।
+Cash in Hand summary-ও controller-এর `$cashInHandTotal` ব্যবহার করে; Blade-এ নতুন হিসাব নেই।
 
 ### Voucher update-এ payment method mapping
 
@@ -98,6 +103,7 @@ return match ($voucherHead) {
 - Employee, Debit, Credit, Bank ও MFS category-র count এবং amount—দুটিই শূন্য হলে সেই screen summary card ও print row লুকানো থাকে। যেকোনো একটি non-zero হলে summary দেখা যায়; voucher থাকলেও net amount শূন্য হলে `৳0.00` দেখায়।
 - Bank/MFS summary-তে কেবল amount দেখায়; voucher count বা আলাদা `Bank/MFS Summary:` print heading দেখায় না। Cash in Hand balance সবসময় দেখায়।
 - Combined detail table-এ date, code, voucher type, voucher head, employee, creator, reference/description ও amount দেখায়।
+- অনুমোদিত user-এর Edit button চাপলে Bootstrap modal খোলে। JavaScript row-এর hidden source form থেকে তারিখ, ধরন, head, amount, reference ও description/notes modal-এ কপি করে; employee ও general voucher অনুযায়ী শুধু প্রযোজ্য field সক্রিয় রাখে। Scrollable modal-এ Save/Cancel footer form-এর বাইরে রাখা হয়, আর Save button `form` attribute দিয়ে submit form-এ যুক্ত থাকে—এতে Bootstrap layout button-কে clip করে না। Save Changes CSRF token ও report filter-সহ আগের combined report update route ব্যবহার করে, তাই controller-এর validation ও linked-ledger update একই থাকে।
 - Employee head-কে `EmployeePaymentVoucher::EXPENSE_TYPES` থেকে label-এ রূপান্তর করে; Debit/Credit type-কে `VoucherEntry::TYPES` থেকে label-এ দেখায়।
 - Sales Invoice-এর print-header layout অনুসরণ করে report title/period বামে, report-generated timestamp ডানে দেখায়।
 - Print media style-এ navigation/filter/button/pagination লুকায়; report summary ও data table মুদ্রণের জন্য রাখে।
@@ -187,6 +193,10 @@ $table->json('ledger_reversal_data')->nullable(); // type বদলালে আ
 
 Zero-summary display এবং fit-content column কেবল Blade/CSS পরিবর্তন; এই display কাজের জন্য নতুন migration লাগে না। Controller-এর summary data আগে থেকেই আছে বলে zero-summary condition controller-এ বসানো হয়নি।
 
+Bank account label mapping-এর জন্য model-এ নতুন field/method, migration, বা service logic দরকার হয়নি; voucher account-এর নাম আগের মতোই `expense_income_type`-এ থাকে। এই পরিবর্তনে controller, Blade-এর display comment, focused feature test এবং এই বাংলা guide-ই update হয়েছে।
+
+Modal edit-টি presentation-layer পরিবর্তন: controller-এর বিদ্যমান update action ও validation পুনর্ব্যবহার করে, তাই নতুন model, migration বা service যোগ করার প্রয়োজন নেই।
+
 ## Service ও linked invoice
 
 `app/Support/SaleInvoiceVoidService.php`-এ sale invoice void করার transaction থাকে। `canVoid()` ব্যবহারকারীর void permission এবং invoice date দেখে; `void()` invoice/item/product/ledger lock করে, returned quantity বাদ দিয়ে stock ফেরত দেয় এবং invoice-এর linked voucher, ledger, item ও invoice transaction-এর মধ্যে মুছে।
@@ -215,12 +225,16 @@ Report-এর zero summary ও table layout কোনো service ব্যবহ
 | `combined voucher report can show a selected date range` | `from_date`/`to_date` অনুযায়ী row |
 | `combined voucher report hides voucher summaries when count and amount are zero` | সব category শূন্য হলে summary card/print row গোপন |
 | `combined voucher report omits bank and mfs voucher counts` | Bank amount থাকে, count/heading থাকে না; শূন্য MFS গোপন |
+| `combined voucher report subtracts bank debit and adds bank credit to cash at bank` | `Bank- Debit` বাদ এবং `Bank- Credit` যোগ করে Cash at Bank net total যাচাই |
+| `combined voucher report adds a bank head credit voucher to cash at bank` | `Bank` head ও Credit type-এর amount Bank summary-তে যোগ হয় যাচাই |
+| `combined voucher report moves bank head debit from cash at bank to cash in hand` | `Bank` head ও Debit type-এ Bank কমা এবং একই amount Cash in Hand-এ যোগ হওয়া যাচাই |
 | `combined voucher report shows an active mfs amount without its voucher count` | MFS amount থাকে, voucher count থাকে না |
 | `combined voucher report filters vouchers by voucher number and creator` | Voucher ও creator filter |
 | `combined voucher creator options hide admins from non-admin users` | Creator dropdown-এর visibility |
 | `voucher viewers without delete permission see the confirmation and cannot delete vouchers` | Delete permission না থাকলে delete আটকানো |
 | `deleting an old invoice voucher without void permission returns to the report instead of 403` | Invoice void permission না থাকলে নিরাপদ redirect |
 | `combined voucher report edits and deletes employee and standalone voucher entries` | Employee ও standalone voucher update/delete |
+| `bank checkout creates a Bank Transaction voucher and the cashbook groups bank and MFS receipts` | Combined report-এর Edit button ও modal form render হওয়া যাচাই |
 | `combined report updates and deletes supplier-linked vouchers and ledger balances` | Supplier payment ও due rollback |
 | `combined report updates and deletes customer-linked vouchers and ledger balances` | Customer payment ও due rollback |
 | `updating a customer voucher head refreshes its payment method on the ledger invoice` | Voucher head বদলালে ledger/invoice method sync |

@@ -156,6 +156,87 @@ test('combined voucher report omits bank and mfs voucher counts', function () {
     ); // প্রিন্টে Bank-এর amount-এর আগে voucher count দেখায় না।
 });
 
+test('combined voucher report subtracts bank debit and adds bank credit to cash at bank', function () {
+    $creator = User::factory()->create(['email_verified_at' => now()]);
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $date = today()->toDateString();
+
+    VoucherEntry::create([
+        'voucher_code' => 'DBV-BANK-DEBIT-001',
+        'voucher_type' => 'debit',
+        'expense_income_type' => 'Bank- Debit',
+        'voucher_date' => $date,
+        'amount' => '80.00',
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+    ]); // Bank- Debit-কে Cash at Bank থেকে বাদ দেওয়ার test data।
+    VoucherEntry::create([
+        'voucher_code' => 'CRV-BANK-CREDIT-001',
+        'voucher_type' => 'credit',
+        'expense_income_type' => 'Bank- Credit',
+        'voucher_date' => $date,
+        'amount' => '45.00',
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+    ]); // Bank- Credit-কে Cash at Bank-এ যোগ করার test data।
+
+    $this->actingAs($creator)
+        ->get(route('voucher-report.combined', ['from_date' => $date, 'to_date' => $date]))
+        ->assertOk()
+        ->assertViewHas('bankVoucherCount', 2)
+        ->assertViewHas('cashAtBankTotal', -35.0)
+        ->assertSee('৳-35.00');
+});
+
+test('combined voucher report adds a bank head credit voucher to cash at bank', function () {
+    $creator = User::factory()->create(['email_verified_at' => now()]);
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $date = today()->toDateString();
+
+    VoucherEntry::create([
+        'voucher_code' => 'CRV-BANK-HEAD-001',
+        'voucher_type' => 'credit',
+        'expense_income_type' => 'Bank',
+        'voucher_date' => $date,
+        'amount' => '25.00',
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+    ]); // Head Bank এবং Type Credit-এর voucher report-এ দেখানোর নমুনা data।
+
+    $this->actingAs($creator)
+        ->get(route('voucher-report.combined', ['from_date' => $date, 'to_date' => $date]))
+        ->assertOk()
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('cashAtBankTotal', 25.0)
+        ->assertSee('<strong>Bank:</strong>', false)
+        ->assertSee('Amount ৳25.00');
+});
+
+test('combined voucher report moves bank head debit from cash at bank to cash in hand', function () {
+    $creator = User::factory()->create(['email_verified_at' => now()]);
+    $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));
+    $date = today()->toDateString();
+
+    VoucherEntry::create([
+        'voucher_code' => 'DBV-BANK-HEAD-001',
+        'voucher_type' => 'debit',
+        'expense_income_type' => 'Bank',
+        'voucher_date' => $date,
+        'amount' => '25.00',
+        'created_by' => $creator->id,
+        'created_by_name' => $creator->name,
+    ]); // Head Bank-এর Debit-এ ব্যাংক কমে এবং হাতে থাকা টাকা বাড়ার test data।
+
+    $this->actingAs($creator)
+        ->get(route('voucher-report.combined', ['from_date' => $date, 'to_date' => $date]))
+        ->assertOk()
+        ->assertViewHas('bankVoucherCount', 1)
+        ->assertViewHas('cashAtBankTotal', -25.0)
+        ->assertViewHas('cashInHandTotal', 25.0)
+        ->assertSee('৳-25.00')
+        ->assertSee('৳25.00');
+});
+
 test('combined voucher report shows an active mfs amount without its voucher count', function () {
     $creator = User::factory()->create(['email_verified_at' => now()]);
     $creator->givePermissionTo(Permission::findOrCreate('voucher.report.view', 'web'));

@@ -79,14 +79,17 @@ class CombinedVoucherReportController extends Controller
             ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN 1 ELSE 0 END) as credit_voucher_count")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'employee' THEN amount ELSE 0 END) as employee_total")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' THEN amount ELSE 0 END) as debit_total")
-            ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN amount ELSE 0 END) as cash_debit_total")
+            ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' AND (payment_method = 'cash' OR payment_method IS NULL OR (payment_method = 'bank' AND voucher_head = 'Bank- Debit')) THEN amount ELSE 0 END) as cash_debit_total")
+            ->selectRaw("SUM(CASE WHEN voucher_category = 'debit' AND payment_method = 'bank' AND voucher_head = 'Bank' THEN amount ELSE 0 END) as bank_debit_total")
             ->selectRaw("SUM(CASE WHEN voucher_category = 'credit' AND (payment_method = 'cash' OR payment_method IS NULL) THEN amount ELSE 0 END) as credit_total")
             ->first();
 
         $employeeTotal = (float) $totals->employee_total;
         $debitTotal = (float) $totals->debit_total;
-        // Debit-এর payment method অনুযায়ী শুধু Cash in Hand অথবা নির্দিষ্ট Bank/MFS channel কমে।
+        // Bank- Debit-কে Cash in Hand-এর automatic credit ধরে একই amount Cash in Hand থেকে বাদ পড়ে।
         $cashDebitTotal = (float) $totals->cash_debit_total;
+        // Head Bank-এর Debit ব্যাংক থেকে হাতে আসা টাকা, তাই Cash in Hand-এ যোগ হবে।
+        $bankDebitTotal = (float) $totals->bank_debit_total;
         $creditTotal = (float) $totals->credit_total;
         // credit যোগ হয়, debit বাদ যায়; count-এ উভয় ধরনের voucher থাকে।
         $bankMfsQuery = fn () => $reportQuery()
@@ -106,6 +109,8 @@ class CombinedVoucherReportController extends Controller
         $cashAtBankTotal = (float) $bankMfsTotals->cash_at_bank_total;
         $mfsTotal = (float) $bankMfsTotals->mfs_total;
         $bankMfsTotal = $cashAtBankTotal + $mfsTotal;
+        // Bank head-এর Debit Cash at Bank থেকে কমে এবং একই টাকা Cash in Hand-এ যোগ হয়।
+        $cashInHandTotal = $creditTotal - ($employeeTotal + $cashDebitTotal) + $bankDebitTotal;
 
         $vouchers = $reportQuery()
             ->orderByDesc('report_date')
@@ -140,7 +145,7 @@ class CombinedVoucherReportController extends Controller
             'mfsVoucherCount' => $mfsVoucherCount,
             'cashAtBankTotal' => $cashAtBankTotal,
             'mfsTotal' => $mfsTotal,
-            'cashInHandTotal' => $creditTotal - ($employeeTotal + $cashDebitTotal),
+            'cashInHandTotal' => $cashInHandTotal,
             'expenseTypes' => EmployeePaymentVoucher::EXPENSE_TYPES,
             'voucherTypes' => VoucherEntry::TYPES,
         ]);
@@ -560,9 +565,10 @@ class CombinedVoucherReportController extends Controller
             ->addSelect('voucher_entries.voucherable_type')
             ->addSelect('voucher_entries.voucherable_id')
             // Voucher head, পুরোনো receipt এবং return-এর মূল invoice-এর method দিয়ে Bank/MFS channel নির্ধারণ হয়।
+            // Bank, Bank- Debit ও Bank- Credit account-কে Cash at Bank channel হিসেবে চেনে।
             ->selectRaw(
                 "CASE " .
-                "WHEN voucher_entries.expense_income_type IN ('CashAtBank', 'Bank Transaction') THEN 'bank' " .
+                "WHEN voucher_entries.expense_income_type IN ('CashAtBank', 'Bank Transaction', 'Bank', 'Bank- Debit', 'Bank- Credit') THEN 'bank' " .
                 "WHEN voucher_entries.expense_income_type IN ('MFS', 'MFS Transaction') THEN 'mfs' " .
                 "WHEN voucher_entries.expense_income_type = 'Cash' THEN 'cash' " .
                 "WHEN voucher_product_returns.id IS NOT NULL THEN return_sale_invoices.payment_method " .
