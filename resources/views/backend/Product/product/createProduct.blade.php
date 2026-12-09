@@ -226,7 +226,7 @@
                                             <span class="input-group-text bg-light text-secondary border-end-0">৳</span>
                                             <input type="number" step="0.01" name="price" id="price"
                                                 class="form-control border-start-0 @error('price') is-invalid @enderror"
-                                                placeholder="0.00" value="{{ old('price') }}">
+                                                placeholder="0.00" value="{{ old('price') }}" required>
                                         </div>
                                         @error('price')
                                             <div class="mt-1 text-danger small">
@@ -275,7 +275,8 @@
                                             @endcan
                                             {{-- Brand-এর মতো catalog-এর Qty/Size option dropdown-এ দেখানো হয়। --}}
                                             <select name="quantity_size" id="quantity_size"
-                                                class="form-select border-start-0 @error('quantity_size') is-invalid @enderror">
+                                                class="form-select border-start-0 @error('quantity_size') is-invalid @enderror"
+                                                required>
                                                 <option value="">Select Qty/Size</option>
                                                 @foreach ($quantitySizes as $quantitySize)
                                                     <option value="{{ $quantitySize }}"
