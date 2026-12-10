@@ -69,6 +69,11 @@
             color: #665cac;
         }
 
+        /* মেনু লিংকে মাউস নিলে হালকা বড় হয়ে hover zoom effect দেখায়। */
+        .sidebar-wrapper .metismenu a:hover {
+            transform: scale(1.03);
+        }
+
         table> :not(caption)>*>* {
             padding: .25rem .4rem !important;
             line-height: 1.2;

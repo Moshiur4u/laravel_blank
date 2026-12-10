@@ -190,6 +190,12 @@
         /* প্রতিটি KPI card-কে একই ন্যূনতম উচ্চতা দিয়ে বিভিন্ন স্ক্রিনে সমান রাখা হয়। */
         .dashboard-metric-card {
             min-height: 190px;
+            transition: transform 0.3s ease-out;
+        }
+
+        /* Dashboard card-এর ওপর mouse নিলে menu-এর মতো ৩% বড় করে দেখায়। */
+        .dashboard-metric-card:hover {
+            transform: scale(1.03);
         }
     </style>
 
