@@ -1,8 +1,8 @@
 <?php
 
-use App\Models\EmployeePaymentVoucher;
 use App\Models\Customer;
 use App\Models\CustomerLedger;
+use App\Models\EmployeePaymentVoucher;
 use App\Models\Product;
 use App\Models\ProductReturn;
 use App\Models\SaleInvoice;
@@ -25,6 +25,34 @@ test('dashboard navigation does not show recent invoices', function () {
         ->get(route('dashboard'))
         ->assertOk()
         ->assertDontSee('Recent Invoices');
+});
+
+test('dashboard shows the summed product stock with its icon and title', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+    $user->givePermissionTo(Permission::findOrCreate('Dashboard', 'web'));
+    $categoryId = DB::table('product_categories')->insertGetId(['category_name' => 'Dashboard Stock Category']);
+    $brandId = DB::table('brands')->insertGetId(['name' => 'Dashboard Stock Brand']);
+
+    foreach ([7, 8] as $stock) {
+        Product::create([
+            'productName' => 'Dashboard Stock Product '.$stock,
+            'product_categorie_id' => $categoryId,
+            'brand_id' => $brandId,
+            'price' => 100,
+            'unit' => (string) $stock,
+            'stock_unit' => 'Unit',
+        ]);
+    }
+
+    // Test-এ নিশ্চিত করা হয় দুই পণ্যের মজুদ যোগ হয়ে 15 হয় এবং stock card-এ icon ও পরিচিতি থাকে।
+    $this->actingAs($user)
+        ->get(route('dashboardbody'))
+        ->assertOk()
+        ->assertViewHas('totalProductStock', 15)
+        ->assertSee('aria-label="Product stock in store">', false)
+        ->assertSeeText('15')
+        ->assertSeeText('Currently Product Stock in Store')
+        ->assertSee('bx-package', false);
 });
 
 test('dashboard calculates profit from sales purchases and voucher totals', function () {

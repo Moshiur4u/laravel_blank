@@ -51,6 +51,8 @@ class EmployeePaymentVoucherController extends Controller
             'end_date' => 'nullable|date',
             'created_by' => 'nullable|integer|exists:users,id',
             'employee_id' => 'nullable|integer|exists:users,id',
+            // Model-এ নির্ধারিত Expense Type-এর মধ্য থেকেই report filter গ্রহণ করে।
+            'expense_type' => 'nullable|in:' . implode(',', array_keys(EmployeePaymentVoucher::EXPENSE_TYPES)),
         ]);
 
         $validator->after(function ($validator) {
@@ -95,6 +97,11 @@ class EmployeePaymentVoucherController extends Controller
             $reportQuery->where('employee_payment_vouchers.employee_id', $validated['employee_id']);
         }
 
+        // নির্বাচিত Expense Type একই query-তে প্রয়োগ হওয়ায় summary, total ও detail একসঙ্গে filter হয়।
+        if (! empty($validated['expense_type'])) {
+            $reportQuery->where('employee_payment_vouchers.expense_type', $validated['expense_type']);
+        }
+
         $dailySummaries = (clone $reportQuery)
             ->setEagerLoads([])
             ->leftJoin('users as creators', 'creators.id', '=', 'employee_payment_vouchers.created_by')
@@ -117,6 +124,7 @@ class EmployeePaymentVoucherController extends Controller
             ->withQueryString();
         $creators = User::query()->visibleToCurrentUser()->orderBy('name')->get(['id', 'name']); // creator filter-এ বর্তমান ব্যবহারকারীর জন্য দৃশ্যমান user দেখায়।
         $employees = User::query()->visibleToCurrentUser()->orderBy('name')->get(['id', 'name']); // employee filter-এ বর্তমান ব্যবহারকারীর জন্য দৃশ্যমান user দেখায়।
+        $expenseTypes = EmployeePaymentVoucher::EXPENSE_TYPES; // filter-এর option model-এর অনুমোদিত expense type থেকে নেয়।
         return view('backend.Accounts Entries.VoucherEntries', compact(
             'startDate',
             'endDate',
@@ -126,7 +134,8 @@ class EmployeePaymentVoucherController extends Controller
             'totalAmount',
             'vouchers',
             'creators',
-            'employees'
+            'employees',
+            'expenseTypes'
         ));
     }
 
@@ -140,6 +149,8 @@ class EmployeePaymentVoucherController extends Controller
             'end_date' => 'nullable|date',
             'created_by' => 'nullable|integer|exists:users,id',
             'employee_id' => 'nullable|integer|exists:users,id',
+            // CSV export-এও report-এর মতো একই অনুমোদিত Expense Type filter ব্যবহার হয়।
+            'expense_type' => 'nullable|in:' . implode(',', array_keys(EmployeePaymentVoucher::EXPENSE_TYPES)),
         ]);
         $validator->after(function ($validator): void {
             $dates = $validator->getData();
@@ -169,7 +180,9 @@ class EmployeePaymentVoucherController extends Controller
             ->whereDate('employee_payment_vouchers.created_at', '>=', $startDate)
             ->whereDate('employee_payment_vouchers.created_at', '<=', $endDate)
             ->when($filters['created_by'] ?? null, fn($query, $creatorId) => $query->where('employee_payment_vouchers.created_by', $creatorId))
-            ->when($filters['employee_id'] ?? null, fn($query, $employeeId) => $query->where('employee_payment_vouchers.employee_id', $employeeId));
+            ->when($filters['employee_id'] ?? null, fn($query, $employeeId) => $query->where('employee_payment_vouchers.employee_id', $employeeId))
+            // নির্বাচিত Expense Type CSV-এর summary ও voucher detail-এ একইভাবে প্রযোজ্য হয়।
+            ->when($filters['expense_type'] ?? null, fn($query, $expenseType) => $query->where('employee_payment_vouchers.expense_type', $expenseType));
         // CSV-তেও non-admin ব্যবহারকারীর জন্য Admin role-এর কর্মীর voucher বাদ থাকে।
         if (! auth()->user()->hasRole('admin')) {
             $reportQuery->whereDoesntHave('employee.roles', fn ($query) => $query->where('name', 'admin'));

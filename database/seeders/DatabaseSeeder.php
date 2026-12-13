@@ -33,8 +33,8 @@ class DatabaseSeeder extends Seeder
             // ইউজার সিডার কল করা হলো ডাটাবেজে ইউজার টেবিলের জন্য
             UserSeederTable::class,
             // প্রোডাক্ট ক্যাটাগরি সিডার কল করা হলো ডাটাবেজে প্রোডাক্ট ক্যাটাগরি টেবিলের জন্য
-            ProductCategorySeeder::class,
-            ProductSeeder::class,
+            //ProductCategorySeeder::class,
+            //ProductSeeder::class,
         ]);
     }
 }

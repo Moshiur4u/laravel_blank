@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\EmployeePaymentVoucher;
 use App\Models\CustomerLedger;
+use App\Models\Product;
 use App\Models\ProductReturn;
 use App\Models\SaleInvoice;
 use App\Models\Supplierledger;
@@ -36,6 +37,9 @@ class DashboardConrtoller extends Controller
         ];
 
         $metrics = [];
+        // products.unit-এ থাকা সব পণ্যের বর্তমান মজুদ একবার যোগ করে dashboard card-এ পাঠানো হয়।
+        $totalProductStock = (int) Product::query()->sum('unit');
+
         // ড্যাশবোর্ড কার্ডের জন্য daily, weekly, monthly ও yearly KPI এবং লাভ হিসাব করা হয়।
         foreach (['daily', 'weekly', 'monthly', 'yearly'] as $period) {
             [$start, $end] = $periods[$period];
@@ -236,7 +240,13 @@ class DashboardConrtoller extends Controller
             ->limit(5)
             ->get();
 
-        return view('dashboard.dashboard-body', compact('metrics', 'profitChart', 'topProducts', 'topEmployees'));
+        return view('dashboard.dashboard-body', compact(
+            'metrics',
+            'profitChart',
+            'topProducts',
+            'topEmployees',
+            'totalProductStock'
+        ));
     }
 
     /**

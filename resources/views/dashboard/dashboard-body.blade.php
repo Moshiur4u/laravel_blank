@@ -2,8 +2,8 @@
 @section('content')
     <div class="page-wrapper">
         <div class="page-content">
-            {{-- Dashboard-এর পাঁচটি KPI-তে মাসিক, সাপ্তাহিক ও দৈনিক মোট দেখানো হয়। --}}
-            <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-5 g-3">
+            {{-- পাঁচটি আর্থিক KPI-র পাশাপাশি ষষ্ঠ কার্ডে stock আইকন, পরিচিতি ও বর্তমান মজুদের সংখ্যা দেখানো হয়। --}}
+            <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-6 g-3">
                 @php
                     $cards = [
                         'purchase' => [
@@ -63,6 +63,24 @@
                         </div>
                     </div>
                 @endforeach
+
+                <div class="col d-flex">
+                    <div class="glass-card border-primary dashboard-metric-card w-100">
+                        <div class="text-center card-body d-flex flex-column justify-content-between">
+                            {{-- পণ্যের মজুদের পরিচিত icon হিসেবে package চিহ্ন দেখানো হয়। --}}
+                            <div class="text-white widgets-icons-2 rounded-circle bg-gradient-blues mx-auto mb-2">
+                                <i class="bx bx-package" aria-hidden="true"></i>
+                            </div>
+                            <div>
+                                {{-- Stock card-এর পরিচিতি এবং বর্তমান মজুদের যোগফল আলাদা করে দেখানো হয়। --}}
+                                <p class="mb-1 text-secondary fw-semibold">Currently Product Stock in Store</p>
+                                <h4 class="my-1 text-primary fw-bold" aria-label="Product stock in store">
+                                    {{ number_format($totalProductStock) }}
+                                </h4>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             {{-- <div class="mt-3 card radius-10" > --}}

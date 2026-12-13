@@ -113,6 +113,59 @@ test('daily voucher report filters by employee name', function () {
         });
 });
 
+test('daily voucher report filters and exports by expense type', function () {
+    $creator = User::factory()->create();
+    $employee = User::factory()->create();
+
+    $salaryVoucher = EmployeePaymentVoucher::create([
+        'voucher_no' => 'EPV-EXPENSE-TYPE-001',
+        'employee_id' => $employee->id,
+        'created_by' => $creator->id,
+        'employee_name' => $employee->name,
+        'expense_type' => 'salary',
+        'payment_date' => today()->toDateString(),
+        'amount' => '500.00',
+        'payment_method' => 'cash',
+    ]);
+    EmployeePaymentVoucher::create([
+        'voucher_no' => 'EPV-EXPENSE-TYPE-002',
+        'employee_id' => $employee->id,
+        'created_by' => $creator->id,
+        'employee_name' => $employee->name,
+        'expense_type' => 'bonus',
+        'payment_date' => today()->toDateString(),
+        'amount' => '100.00',
+        'payment_method' => 'bank',
+    ]);
+
+    $filters = [
+        'start_date' => today()->toDateString(),
+        'end_date' => today()->toDateString(),
+        'expense_type' => 'salary',
+    ];
+
+    $this->actingAs($creator)
+        ->get(route('employee-payment.report', $filters))
+        ->assertOk()
+        ->assertSee('Salary')
+        ->assertViewHas('expenseTypes', EmployeePaymentVoucher::EXPENSE_TYPES)
+        ->assertViewHas('vouchers', function ($vouchers) use ($salaryVoucher) {
+            return $vouchers->total() === 1
+                && $vouchers->getCollection()->sole()->is($salaryVoucher);
+        })
+        ->assertViewHas('totalCount', 1)
+        ->assertViewHas('totalAmount', 500.0);
+
+    // একই filter CSV export-এও অন্য Expense Type-এর voucher বাদ দেয়।
+    $export = $this->get(route('employee-payment.report.export', $filters))
+        ->assertOk()
+        ->streamedContent();
+
+    expect($export)
+        ->toContain('EPV-EXPENSE-TYPE-001')
+        ->not->toContain('EPV-EXPENSE-TYPE-002');
+});
+
 test('daily voucher report hides admin employees from non-admin users', function () {
     $viewer = User::factory()->create(['email_verified_at' => now()]);
     $reportPermission = Permission::findOrCreate('voucher.report.employee', 'web');
