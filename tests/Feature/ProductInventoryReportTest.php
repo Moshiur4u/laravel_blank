@@ -61,14 +61,14 @@ class ProductInventoryReportTest extends TestCase
         Supplierledger::create([
             'supplier_id' => $supplierOne->id,
             'product_id' => (string) $product->id,
-            'quantity' => '10',
-            'total' => '200.00',
+            'quantity' => '3',
+            'total' => '60.00',
         ]);
         Supplierledger::create([
             'supplier_id' => $supplierTwo->id,
             'product_id' => (string) $product->id,
-            'quantity' => '5',
-            'total' => '110.00',
+            'quantity' => '2',
+            'total' => '40.00',
         ]);
         $returnedSaleItem = SaleItem::create([
             'product_id' => $product->id,
@@ -104,9 +104,10 @@ class ProductInventoryReportTest extends TestCase
 
         $this->assertSame('backend.reports.productinventory', $view->name());
         $this->assertSame($product->id, $row['id']);
-        $this->assertEquals(15, $row['purchased_quantity']);
-        $this->assertEquals(310, $row['purchase_amount']);
-        $this->assertEquals(7, $row['stock']);
+        $this->assertEquals(5, $row['purchased_quantity']);
+        $this->assertEquals(100, $row['purchase_amount']);
+        // ক্রয়কৃত ৫ থেকে ফেরত বাদে বিক্রিত ৪ বাদ দিলে মজুত ১ হয়।
+        $this->assertEquals(1, $row['stock']);
         $this->assertEquals(12.5, $row['purchase_price']);
         $this->assertEquals(22.5, $row['avg_selling_price']);
         $this->assertEquals(4, $row['quantity_sold']);
@@ -117,10 +118,10 @@ class ProductInventoryReportTest extends TestCase
         $this->assertCount(2, $row['suppliers']);
         $this->assertSame('01700000001', $row['suppliers'][0]['phone']);
         $this->assertEquals(2, $data['total_products']);
-        $this->assertEquals(15, $data['total_purchased_quantity']);
+        $this->assertEquals(5, $data['total_purchased_quantity']);
         $this->assertSame(1, $data['unique_products_purchased']);
-        $this->assertEquals(310, $data['total_purchase_amount']);
-        $this->assertEquals(7, $data['total_stock']);
+        $this->assertEquals(100, $data['total_purchase_amount']);
+        $this->assertEquals(1, $data['total_stock']);
         $this->assertSame(1, $data['total_expired_products']);
     }
 
@@ -134,12 +135,13 @@ class ProductInventoryReportTest extends TestCase
 
         $category = ProductCategory::create(['category_name' => 'Food']);
         $otherCategory = ProductCategory::create(['category_name' => 'Drinks']);
+        $supplier = Supplier::create(['name' => 'Inventory Supplier']);
         $lowStockProduct = Product::create([
             'productName' => 'Low stock food',
             'product_categorie_id' => $category->id,
             'unit' => '5',
         ]);
-        Product::create([
+        $regularStockProduct = Product::create([
             'productName' => 'Regular stock food',
             'product_categorie_id' => $category->id,
             'unit' => '15',
@@ -149,11 +151,25 @@ class ProductInventoryReportTest extends TestCase
             'product_categorie_id' => $category->id,
             'unit' => '0',
         ]);
-        Product::create([
+        $drinkProduct = Product::create([
             'productName' => 'Low stock drink',
             'product_categorie_id' => $otherCategory->id,
             'unit' => '3',
         ]);
+
+        // Stock filter-এর fixture-এ ক্রয় ledger যোগ করে গণনার সূত্রের ইনপুট নির্দিষ্ট করা হয়।
+        foreach ([
+            [$lowStockProduct, '5'],
+            [$regularStockProduct, '15'],
+            [$drinkProduct, '3'],
+        ] as [$product, $quantity]) {
+            Supplierledger::create([
+                'supplier_id' => $supplier->id,
+                'product_id' => (string) $product->id,
+                'quantity' => $quantity,
+                'total' => '0',
+            ]);
+        }
 
         $view = app(ProductInventoryReportController::class)->index(Request::create(
             '/reports/product-inventory',

@@ -217,6 +217,11 @@ class ProductInventoryReportController extends Controller
                 $suppliers = collect([$product->supplier]);
             }
 
+            $purchasedQuantity = (float) $purchaseLedgers->sum(
+                static fn (Supplierledger $ledger): float => (float) $ledger->quantity
+            );
+            $quantitySold = (float) ($sales?->quantity_sold ?? 0);
+
             return [
                 'id' => $product->id,
                 'category_id' => $product->product_categorie_id, // category filter-এর জন্য category ID রাখে।
@@ -224,16 +229,15 @@ class ProductInventoryReportController extends Controller
                 // Unit-কে আলাদা কলামে দেখানো হয়, তাই Product নামের সঙ্গে জোড়া হয় না।
                 'name' => $product->productName,
                 'unit_label' => $product->quantity_size ?: ($product->stock_unit ?: 'Unit'),
-                'purchased_quantity' => $purchaseLedgers->sum(
-                    static fn (Supplierledger $ledger): float => (float) $ledger->quantity
-                ),
+                'purchased_quantity' => $purchasedQuantity, // ক্রয় ledger-এর মোট quantity report-এ পাঠায়।
                 'purchase_amount' => $purchaseLedgers->sum(
                     static fn (Supplierledger $ledger): float => (float) $ledger->total
                 ),
-                'stock' => (float) $product->unit,
+                // ব্যবহারকারীর নির্ধারিত নিয়মে ক্রয় থেকে বিক্রির net quantity বাদ দিয়ে stock হিসাব করে।
+                'stock' => $purchasedQuantity - $quantitySold,
                 'purchase_price' => (float) ($sales?->purchase_price ?? 0),
                 'avg_selling_price' => (float) ($sales?->avg_selling_price ?? 0),
-                'quantity_sold' => (float) ($sales?->quantity_sold ?? 0),
+                'quantity_sold' => $quantitySold, // ফেরত বাদ দেওয়া net sold quantity report-এ পাঠায়।
                 'revenue' => (float) ($sales?->revenue ?? 0),
                 'total_cost' => (float) ($sales?->total_cost ?? 0),
                 'profit' => (float) ($sales?->profit ?? 0),

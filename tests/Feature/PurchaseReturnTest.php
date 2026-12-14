@@ -132,12 +132,13 @@ test('purchase returns update supplier balances, product stock, inventory report
         ->assertViewHas('totalPayment', 0.0)
         ->assertViewHas('totalDue', 0.0);
 
+    // ক্রয় ledger শূন্য হলে সূত্র অনুযায়ী রিপোর্টের stock-ও শূন্য হয়, যদিও পণ্যের সংরক্ষিত unit এক।
     $this->actingAs($user)
         ->get(route('product.inventory.report'))
         ->assertOk()
         ->assertViewHas('rows', fn ($rows) => $rows->firstWhere('id', $product->id)['purchased_quantity'] === 0.0
             && $rows->firstWhere('id', $product->id)['purchase_amount'] === 0.0
-            && $rows->firstWhere('id', $product->id)['stock'] === 1.0);
+            && $rows->firstWhere('id', $product->id)['stock'] === 0.0);
 
     $this->actingAs($user)
         ->get(route('purchase-returns.report', [

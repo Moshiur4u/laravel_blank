@@ -245,6 +245,7 @@
                                                 ৳{{ number_format($row['profit'], 2) }}
                                             </span>
                                         </td>
+                                        {{-- Controller-এ ক্রয়কৃত quantity থেকে net বিক্রিত quantity বাদ দিয়ে এই মান তৈরি হয়। --}}
                                         <td class="text-end">{{ number_format($row['stock']) }} {{ $row['unit_label'] }}
                                         </td>
                                         <td>
