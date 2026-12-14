@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany; // payment history-র typed
 
 class CustomerLedger extends Model
 {
+    // Sale ও standalone payment modal থেকে update করা field-গুলো mass assignment-এর জন্য অনুমোদন করে।
     protected $fillable = [
         'customer_id',
         'sale_invoice_id',

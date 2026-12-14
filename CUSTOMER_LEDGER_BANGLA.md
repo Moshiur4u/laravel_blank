@@ -214,7 +214,7 @@ if (entry.type === 'sale' && entry.items && entry.items.length > 0) {
 | `customer.ledger.store` | POST | `ledgerStore` | `Customer.ledger.payment` | sale অথবা standalone payment entry তৈরি করে |
 | `customer.ledger.invoice` | GET | `ledgerInvoice` | `customer.ledger` | sale invoice বা payment receipt দেখায় |
 | `customer.ledger.payments.store` | POST | `ledgerPaymentStore` | `Customer.ledger.payment` | একটি sale-এর due-তে তারিখসহ payment যোগ করে |
-| `customer.ledger.edit` | GET | `ledgerEdit` | `Customer.ledger.edit` | নির্বাচিত entry edit করার form দেখায় |
+| `customer.ledger.edit` | GET | `ledgerEdit` | `Customer.ledger.edit` | সরাসরি edit URL-এ legacy form দেখায়; table button modal খোলে |
 | `customer.ledger.update` | PUT | `ledgerUpdate` | `Customer.ledger.edit` | যাচাই করা sale/payment entry update করে |
 | `customer.ledger.destroy` | DELETE | `ledgerDestroy` | `Customer.ledger.delete` | entry মুছে; payment history থাকলে তা cascade-এ মুছে যায় |
 
@@ -228,7 +228,7 @@ Permission-গুলো [`database/seeders/PermissionSeederTable.php`](./databas
 
 - `ledger($id)` customer, দায়িত্বপ্রাপ্ত employee, ledger entries, entry-র employee/receiver এবং date-ordered payment history eager-load করে। Employee তালিকা এবং মোট sale, মোট received payment ও opening due-সহ customer due হিসাব করে `customerLedger` view-তে পাঠায়।
 - `ledgerStore(Request $request)` entry type, date, sale field, payment amount ও employee ID validate করে। Customer row lock করে transaction-এর মধ্যে নতুন entry বানায়। Sale total server-এ quantity × unit price থেকে হিসাব হয়; cash/full payment হলে total-টাই received amount, due sale-এ দেওয়া payment amount ধরা হয়। Sale total-এর বেশি payment বা current customer due-এর বেশি standalone payment reject হয়। Standalone payment opening due বা নির্দিষ্ট sale-এ বরাদ্দ না করা পুরোনো due কমাতে ব্যবহার করা যায়।
-- `ledgerEdit($id)` entry ও payment history আনে, সংশ্লিষ্ট customer এবং সব ledger row-সহ একই page edit mode-এ render করে।
+- `ledgerEdit($id)` entry ও payment history আনে, সংশ্লিষ্ট customer এবং সব ledger row-সহ একই page legacy direct-edit mode-এ render করে। Ledger table-এর Edit button এখন reload ছাড়া modal খোলে।
 - `ledgerUpdate(Request $request, $id)` transaction এবং customer/ledger row lock ব্যবহার করে edit করে। Sale-এ product, quantity, unit price, date, invoice ও employee পরিবর্তন করা যায়; আগে আদায় করা অর্থ অপরিবর্তিত থাকে। নতুন sale total paid amount-এর নিচে নামানো যায় না এবং due পুনর্গণনা হয়। Standalone payment entry-তে date/amount/payer পরিবর্তন করা যায়, তবে amount customer-এর বাকি due অতিক্রম করতে পারে না।
 - `ledgerPaymentStore(Request $request, $id)` ভবিষ্যৎ নয় এমন payment date ও শূন্যের বেশি amount validate করে। শুধু sale entry-তে payment নেয়। Transaction ও row lock-এর মধ্যে sale due পরীক্ষা করে; due-এর বেশি amount বাতিল করে। সফল হলে `customer_ledger_payments`-এ date/amount/receiver/note রাখে এবং parent sale-এর aggregate `payment_amount` ও `due_amount` আপডেট করে।
 - `ledgerDestroy($id)` entry মুছে customer ledger page-এ ফেরায়। Sale entry-র payment history foreign-key cascade দিয়ে মুছে যায়।
@@ -373,7 +373,7 @@ return match ($voucherHead) {
 - Entry table date, invoice, product/payment description, quantity, total, received amount, due, payment type, employee ও receiver দেখায়।
 - Sale row-এর অতিরিক্ত payment থাকলে expandable Payment History-তে date, amount, receiver ও note দেখা যায়।
 - Invoice/receipt link print view খোলে। Edit ও Delete action কেবল সংশ্লিষ্ট permission থাকলে দেখা যায়; Delete `DELETE` request পাঠায় এবং confirmation চায়।
-- Edit route-এ একই page-এ edit form দেখা যায়। Sale edit-এ aggregate received amount পরিবর্তন করা যায় না; standalone payment row-তে amount edit করা যায়।
+- Table-এর Edit button একই পৃষ্ঠায় modal খোলে। Sale entry-তে sale field এবং standalone payment entry-তে payment field দেখা যায়; aggregate received amount sale edit-এ পরিবর্তন হয় না। পুরোনো `customer.ledger.edit` URL সরাসরি খুললে legacy inline form-ও সচল থাকে।
 - Controller-এর session success message এবং validation error view-তে দেখানো হয়।
 
 ### Printable invoice/receipt
@@ -399,3 +399,219 @@ return match ($voucherHead) {
 ## ৮. পরিবর্তিত ফাইলে inline comment
 
 নতুন controller calculation, route permission, migration column, model relationship এবং feature test-এ বাংলা inline comment যোগ করা হয়েছে। Blade-এ comment মূলত শর্ত, payment history ও print behavior-এর মতো logic block-এ রাখা হয়েছে; প্রতিটি static HTML tag-এ comment যোগ করা হয়নি, যাতে template পাঠযোগ্য থাকে।
+
+## ৯. Customer Ledger Edit modal
+
+Ledger History-তে Edit চাপলে এখন page reload ছাড়াই modal খোলে। Sale এবং standalone payment entry-র editable field আলাদা: sale-এ date, invoice, product, quantity, unit price, employee, receiver ও notes; standalone payment-এ date, invoice, amount, paid by, receiver ও notes। উভয় ক্ষেত্রেই `customer.ledger.update` route-এর বর্তমান `ledgerUpdate` logic চলে। Validation error হলে `ledger_id` দিয়ে modal ও আগের input পুনরুদ্ধার হয়।
+
+### ৯.১ Row button
+
+Row-এর values escaped `data-*` attribute-এ রাখা হয়। JavaScript এগুলো modal-এ বসায় এবং update URL-কে form action বানায়।
+
+```blade
+@can('Customer.ledger.edit')
+    {{-- নির্বাচিত ledger-এর তথ্য দিয়ে একই পৃষ্ঠায় edit modal খোলে। --}}
+    <button type="button" class="btn btn-sm btn-primary"
+        data-bs-toggle="modal"
+        data-bs-target="#customerLedgerEditModal"
+        data-ledger-edit-id="{{ $ledger->id }}"
+        data-update-url="{{ route('customer.ledger.update', $ledger->id) }}"
+        data-entry-type="{{ $ledger->entry_type }}"
+        data-sale-date="{{ $ledger->sale_date->toDateString() }}"
+        data-invoice-no="{{ $ledger->invoice_no }}"
+        data-product-name="{{ $ledger->product_name }}"
+        data-quantity="{{ $ledger->quantity }}"
+        data-unit-price="{{ $ledger->unit_price }}"
+        data-payment-type="{{ $ledger->payment_type }}"
+        data-employee-id="{{ $ledger->employee_id }}"
+        data-payment-amount="{{ $ledger->payment_amount }}"
+        data-paid-by="{{ $ledger->paid_by }}"
+        data-received-by="{{ $ledger->received_by }}"
+        data-notes="{{ $ledger->notes }}"
+        title="Edit ledger entry">
+        <i class="bx bx-edit"></i>
+    </button>
+@endcan
+```
+
+### ৯.২ Form ও entry-ভেদে field
+
+Form `PUT` request পাঠায়। `data-ledger-sale-fields` ও `data-ledger-payment-fields` চিহ্নিত অংশ JavaScript entry type অনুযায়ী দেখায়; অদৃশ্য অংশের input disable থাকে, তাই ভুল entry-type-এর field update request-এ যায় না।
+
+```blade
+<form id="customerLedgerEditForm" method="POST" action="">
+    @csrf
+    @method('PUT')
+    <input type="hidden" name="ledger_id" id="customerLedgerEditId">
+    <input type="date" name="sale_date" id="customerLedgerEditDate" required>
+    <input type="text" name="invoice_no" id="customerLedgerEditInvoice">
+
+    <div data-ledger-sale-fields>
+        <input type="text" name="product_name" id="customerLedgerEditProduct">
+        <input type="number" name="quantity" id="customerLedgerEditQuantity" min="1" step="1">
+        <input type="number" name="unit_price" id="customerLedgerEditUnitPrice" min="0" step="0.01">
+        <input type="text" id="customerLedgerEditPaymentType" readonly>
+        <select name="employee_id" id="customerLedgerEditEmployee">
+            <option value="">Select employee</option>
+            @foreach ($employees as $employee)
+                <option value="{{ $employee->id }}">{{ $employee->name }}</option>
+            @endforeach
+        </select>
+    </div>
+
+    <div data-ledger-payment-fields>
+        <input type="number" name="payment_amount" id="customerLedgerEditPaymentAmount"
+            min="0.01" step="0.01">
+        <input type="text" name="paid_by" id="customerLedgerEditPaidBy">
+    </div>
+
+    <select name="received_by" id="customerLedgerEditReceiver">
+        <option value="">Select receiver</option>
+        @foreach ($employees as $employee)
+            <option value="{{ $employee->id }}">{{ $employee->name }}</option>
+        @endforeach
+    </select>
+    <textarea name="notes" id="customerLedgerEditNotes"></textarea>
+</form>
+```
+
+প্রতিটি input-এর label, Bootstrap layout, field-specific `@error` message, validation summary, Cancel এবং Update button modal template-এ আছে। Payment type কেবল sale-এ দেখানো হয় এবং `readonly`; Controller নতুন total ও due server-এ হিসাব করে।
+
+### ৯.৩ Modal JavaScript
+
+`show.bs.modal` event-এর `relatedTarget` থেকে নির্বাচিত button পাওয়া যায়। Entry type অনুযায়ী sale/payment input দেখা ও enable হয়। Validation redirect-এর পর modal পুনরায় খুলে Laravel-এর `old()` value বসানো হয়।
+
+```javascript
+const setLedgerEntryType = function(entryType) {
+    const isSale = entryType === 'sale';
+    saleFieldGroups.forEach(function(group) {
+        group.classList.toggle('d-none', !isSale);
+        group.querySelectorAll('input, select, textarea').forEach(function(input) {
+            input.disabled = !isSale;
+        });
+    });
+    paymentFieldGroups.forEach(function(group) {
+        group.classList.toggle('d-none', isSale);
+        group.querySelectorAll('input, select, textarea').forEach(function(input) {
+            input.disabled = isSale;
+        });
+    });
+    productInput.required = isSale;
+    quantityInput.required = isSale;
+    unitPriceInput.required = isSale;
+    paymentAmountInput.required = !isSale;
+};
+
+ledgerEditModal.addEventListener('show.bs.modal', function(event) {
+    const trigger = event.relatedTarget;
+    if (!(trigger instanceof HTMLElement)) {
+        console.error('Customer Ledger Edit modal was opened without a ledger row button.');
+        event.preventDefault();
+        return;
+    }
+
+    const updateUrl = trigger.dataset.updateUrl;
+    const entryType = trigger.dataset.entryType;
+    if (!updateUrl || !['sale', 'payment'].includes(entryType)) {
+        console.error('Customer Ledger Edit button is missing its update URL or entry type.');
+        event.preventDefault();
+        return;
+    }
+
+    ledgerEditForm.action = updateUrl;
+    ledgerIdInput.value = trigger.dataset.ledgerEditId || '';
+    setLedgerEntryType(entryType);
+    saleDateInput.value = trigger.dataset.saleDate || '';
+    invoiceInput.value = trigger.dataset.invoiceNo || '';
+    productInput.value = trigger.dataset.productName || '';
+    quantityInput.value = trigger.dataset.quantity || '';
+    unitPriceInput.value = trigger.dataset.unitPrice || '';
+    paymentTypeInput.value = (trigger.dataset.paymentType || '').replace(/_/g, ' ');
+    paymentAmountInput.value = trigger.dataset.paymentAmount || '';
+    paidByInput.value = trigger.dataset.paidBy || '';
+    employeeInput.value = trigger.dataset.employeeId || '';
+    receiverInput.value = trigger.dataset.receivedBy || '';
+    notesInput.value = trigger.dataset.notes || '';
+});
+
+const failedLedgerId = @json(old('ledger_id'));
+if (failedLedgerId) {
+    const failedTrigger = Array.from(document.querySelectorAll(
+        '#myTable [data-ledger-edit-id]')).find(function(button) {
+        return button.dataset.ledgerEditId === String(failedLedgerId);
+    });
+    if (failedTrigger) {
+        failedTrigger.click();
+        setLedgerEntryType(failedTrigger.dataset.entryType);
+        saleDateInput.value = @json(old('sale_date', ''));
+        invoiceInput.value = @json(old('invoice_no', ''));
+        productInput.value = @json(old('product_name', ''));
+        quantityInput.value = @json(old('quantity', ''));
+        unitPriceInput.value = @json(old('unit_price', ''));
+        paymentAmountInput.value = @json(old('payment_amount', ''));
+        paidByInput.value = @json(old('paid_by', ''));
+        employeeInput.value = @json(old('employee_id', ''));
+        receiverInput.value = @json(old('received_by', ''));
+        notesInput.value = @json(old('notes', ''));
+    }
+}
+```
+
+### ৯.৪ Controller, model ও test-এর বাংলা ব্যাখ্যা
+
+```php
+// তালিকার Edit modal সরাসরি update route ব্যবহার করে; পুরোনো edit URL-ও inline form-এর জন্য সচল রাখা হয়েছে।
+$ledger = CustomerLedger::with(['payments.receiver'])->findOrFail($id);
+
+// Modal এবং পুরোনো inline form একই validation ও transaction logic ব্যবহার করে।
+$ledger = CustomerLedger::findOrFail($id);
+```
+
+`CustomerLedger::$fillable`-এর অনুমোদিত field-এর তালিকা অপরিবর্তিত; model-এ শুধু এই modal ও edit flow বোঝানোর বাংলা comment যোগ হয়েছে। Controller-এর ledger arithmetic বা update rules বদলায়নি।
+
+Feature test sale এবং standalone payment—দুই entry-র edit button-এ আলাদা type/data ও যথাযথ update route render হওয়া যাচাই করে। অন্য test existing update endpoint দিয়ে sale edit করার পর received amount অপরিবর্তিত থাকা এবং due পুনর্গণনা হওয়া নিশ্চিত করে।
+
+```php
+test('customer ledger edit buttons provide modal data for sale and standalone payment entries', function () {
+    $user = customerLedgerUserWithPermissions(['customer.ledger', 'Customer.ledger.edit']); // ledger page ও Edit action-এর অনুমতি দেয়।
+    $customer = Customer::create(['name' => 'Edit Modal Customer', 'customer_type' => 'temporary', 'status' => 1]); // modal test-এর customer তৈরি করে।
+    $sale = CustomerLedger::create([
+        'customer_id' => $customer->id,
+        'entry_type' => 'sale',
+        'sale_date' => today()->toDateString(),
+        'invoice_no' => 'INV-EDIT-MODAL-001',
+        'product_name' => 'Modal Sale Product',
+        'quantity' => 2,
+        'unit_price' => 25,
+        'total_amount' => 50,
+        'payment_type' => 'due',
+        'payment_amount' => 10,
+        'due_amount' => 40,
+    ]); // editable sale entry তৈরি করে।
+    $payment = CustomerLedger::create([
+        'customer_id' => $customer->id,
+        'entry_type' => 'payment',
+        'sale_date' => today()->toDateString(),
+        'invoice_no' => 'REC-EDIT-MODAL-001',
+        'payment_amount' => 15,
+        'paid_by' => 'Modal Test Payer',
+        'received_by' => $user->id,
+    ]); // editable standalone payment entry তৈরি করে।
+
+    // একই modal-এর trigger-এ দুই ধরনের entry-র সঠিক update URL ও input value যাচাই করে।
+    $this->actingAs($user)
+        ->get(route('customer.ledger', $customer->id))
+        ->assertOk()
+        ->assertSee('id="customerLedgerEditModal"', false)
+        ->assertSee('data-ledger-edit-id="'.$sale->id.'"', false)
+        ->assertSee('data-update-url="'.route('customer.ledger.update', $sale->id).'"', false)
+        ->assertSee('data-entry-type="sale"', false)
+        ->assertSee('data-product-name="Modal Sale Product"', false)
+        ->assertSee('data-ledger-edit-id="'.$payment->id.'"', false)
+        ->assertSee('data-update-url="'.route('customer.ledger.update', $payment->id).'"', false)
+        ->assertSee('data-entry-type="payment"', false)
+        ->assertSee('data-paid-by="Modal Test Payer"', false)
+        ->assertSee('name="payment_amount"', false)
+        ->assertSee('name="product_name"', false);
+});
+```

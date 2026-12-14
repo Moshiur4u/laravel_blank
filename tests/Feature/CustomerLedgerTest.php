@@ -108,6 +108,49 @@ test('customer ledger and invoice show numbered products with their units and qu
     }
 });
 
+test('customer ledger edit buttons provide modal data for sale and standalone payment entries', function () {
+    $user = customerLedgerUserWithPermissions(['customer.ledger', 'Customer.ledger.edit']); // ledger page ও Edit action-এর অনুমতি দেয়।
+    $customer = Customer::create(['name' => 'Edit Modal Customer', 'customer_type' => 'temporary', 'status' => 1]); // modal test-এর customer তৈরি করে।
+    $sale = CustomerLedger::create([
+        'customer_id' => $customer->id,
+        'entry_type' => 'sale',
+        'sale_date' => today()->toDateString(),
+        'invoice_no' => 'INV-EDIT-MODAL-001',
+        'product_name' => 'Modal Sale Product',
+        'quantity' => 2,
+        'unit_price' => 25,
+        'total_amount' => 50,
+        'payment_type' => 'due',
+        'payment_amount' => 10,
+        'due_amount' => 40,
+    ]); // editable sale entry তৈরি করে।
+    $payment = CustomerLedger::create([
+        'customer_id' => $customer->id,
+        'entry_type' => 'payment',
+        'sale_date' => today()->toDateString(),
+        'invoice_no' => 'REC-EDIT-MODAL-001',
+        'payment_amount' => 15,
+        'paid_by' => 'Modal Test Payer',
+        'received_by' => $user->id,
+    ]); // editable standalone payment entry তৈরি করে।
+
+    // একই modal-এর trigger-এ sale ও standalone payment-এর নিজস্ব update URL ও input value আছে কি না যাচাই করে।
+    $this->actingAs($user)
+        ->get(route('customer.ledger', $customer->id))
+        ->assertOk()
+        ->assertSee('id="customerLedgerEditModal"', false)
+        ->assertSee('data-ledger-edit-id="'.$sale->id.'"', false)
+        ->assertSee('data-update-url="'.route('customer.ledger.update', $sale->id).'"', false)
+        ->assertSee('data-entry-type="sale"', false)
+        ->assertSee('data-product-name="Modal Sale Product"', false)
+        ->assertSee('data-ledger-edit-id="'.$payment->id.'"', false)
+        ->assertSee('data-update-url="'.route('customer.ledger.update', $payment->id).'"', false)
+        ->assertSee('data-entry-type="payment"', false)
+        ->assertSee('data-paid-by="Modal Test Payer"', false)
+        ->assertSee('name="payment_amount"', false)
+        ->assertSee('name="product_name"', false);
+});
+
 test('customer ledger records and edits sale payments while preventing overpayments', function () {
     $user = customerLedgerUserWithPermissions([
         'customer.ledger',

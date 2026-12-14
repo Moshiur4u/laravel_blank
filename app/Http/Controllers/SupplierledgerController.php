@@ -113,6 +113,7 @@ class SupplierledgerController extends Controller
      */
     public function edit($id)
     {
+        // পুরোনো edit URL সরাসরি এলে supplier-এর সম্পূর্ণ ledger page-সহ নির্দিষ্ট entry view-তে পাঠানো হয়।
         $ledger = Supplierledger::findOrFail($id);
         $supplier = Supplier::findOrFail($ledger->supplier_id);
         $products = Product::all();
@@ -141,6 +142,7 @@ class SupplierledgerController extends Controller
      */
     public function update(Request $request, $id)
     {
+        // Modal এবং পুরোনো edit form একই endpoint ব্যবহার করে; payment field ইচ্ছাকৃতভাবে request থেকে নেওয়া হয় না।
         $validated = $request->validate([
             'invoice_id' => 'nullable|string',
             'product_id' => 'nullable|string',

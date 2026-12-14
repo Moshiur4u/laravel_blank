@@ -13,6 +13,60 @@ use Spatie\Permission\Models\Permission;
 
 uses(RefreshDatabase::class);
 
+test('supplier ledger edit button opens a populated modal and updates its entry', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+    $user->givePermissionTo(Permission::findOrCreate('supplier.ledger', 'web'));
+    $user->givePermissionTo(Permission::findOrCreate('Supplier.ledger.edit', 'web'));
+    $supplier = Supplier::create([
+        'name' => 'Ledger Edit Modal Supplier',
+        'email' => 'ledger-edit-modal@example.test',
+        'phone' => '01700000020',
+        'address' => 'Modal test address',
+    ]);
+    $ledger = Supplierledger::create([
+        'supplier_id' => $supplier->id,
+        'invoice_id' => 'SUP-EDIT-MODAL-001',
+        'quantity' => '2',
+        'price' => '50.00',
+        'total' => '100.00',
+        'payment' => '20.00',
+        'due' => '80.00',
+    ]);
+
+    // পেজে edit button-এর row data, update URL এবং modal form render হয়েছে কি না যাচাই করে।
+    $this->actingAs($user)
+        ->get(route('supplier.ledger', $supplier->id))
+        ->assertOk()
+        ->assertSee('id="supplierLedgerEditModal"', false)
+        ->assertSee('data-ledger-edit-id="'.$ledger->id.'"', false)
+        ->assertSee('data-update-url="'.route('supplier.ledger.update', $ledger->id).'"', false)
+        ->assertSee('data-invoice-id="SUP-EDIT-MODAL-001"', false)
+        ->assertSee('id="supplierLedgerEditForm"', false);
+
+    // একই modal-এর PUT form existing controller দিয়ে total ও বকেয়া ঠিকমতো update করে।
+    $this->actingAs($user)
+        ->put(route('supplier.ledger.update', $ledger->id), [
+            'ledger_id' => (string) $ledger->id,
+            'invoice_id' => 'SUP-EDIT-MODAL-002',
+            'product_id' => null,
+            'quantity' => '3',
+            'price' => '40.00',
+            'total' => '120.00',
+        ])
+        ->assertRedirect(route('supplier.ledger', $supplier->id))
+        ->assertSessionHasNoErrors();
+
+    $this->assertDatabaseHas('supplierledgers', [
+        'id' => $ledger->id,
+        'invoice_id' => 'SUP-EDIT-MODAL-002',
+        'quantity' => '3',
+        'price' => '40.00',
+        'total' => '120.00',
+        'payment' => '20.00',
+        'due' => '100.00',
+    ]);
+});
+
 test('supplier payments create debit vouchers and print the paying user name', function () {
     $user = User::factory()->create([
         'name' => 'Supplier Payment Operator',

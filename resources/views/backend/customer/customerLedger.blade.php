@@ -120,7 +120,7 @@
                 </div>
             </div>
 
-            {{-- Edit mode-এ supplier ledger-এর মতো editable entry form দেখানো হয়। --}}
+            {{-- পুরোনো edit URL সরাসরি খোলা হলে আগের form দেখিয়ে route-এর backward compatibility রাখা হয়। --}}
             @if (isset($ledger))
                 <div class="mt-4 row">
                     <div class="col-12">
@@ -607,10 +607,27 @@
                                                             <i class="bx bx-printer"></i>
                                                         </a>
                                                         @can('Customer.ledger.edit')
-                                                            <a href="{{ route('customer.ledger.edit', $ledger->id) }}"
-                                                                class="btn btn-sm btn-primary" title="Edit ledger entry">
+                                                            {{-- নির্বাচিত ledger-এর তথ্য দিয়ে একই পৃষ্ঠায় edit modal খোলে। --}}
+                                                            <button type="button" class="btn btn-sm btn-primary"
+                                                                data-bs-toggle="modal"
+                                                                data-bs-target="#customerLedgerEditModal"
+                                                                data-ledger-edit-id="{{ $ledger->id }}"
+                                                                data-update-url="{{ route('customer.ledger.update', $ledger->id) }}"
+                                                                data-entry-type="{{ $ledger->entry_type }}"
+                                                                data-sale-date="{{ $ledger->sale_date->toDateString() }}"
+                                                                data-invoice-no="{{ $ledger->invoice_no }}"
+                                                                data-product-name="{{ $ledger->product_name }}"
+                                                                data-quantity="{{ $ledger->quantity }}"
+                                                                data-unit-price="{{ $ledger->unit_price }}"
+                                                                data-payment-type="{{ $ledger->payment_type }}"
+                                                                data-employee-id="{{ $ledger->employee_id }}"
+                                                                data-payment-amount="{{ $ledger->payment_amount }}"
+                                                                data-paid-by="{{ $ledger->paid_by }}"
+                                                                data-received-by="{{ $ledger->received_by }}"
+                                                                data-notes="{{ $ledger->notes }}"
+                                                                title="Edit ledger entry">
                                                                 <i class="bx bx-edit"></i>
-                                                            </a>
+                                                            </button>
                                                         @endcan
                                                         @can('Customer.ledger.delete')
                                                             <form action="{{ route('customer.ledger.destroy', $ledger->id) }}"
@@ -636,6 +653,134 @@
                                     </tbody>
                                 </table>
                             </div>
+                        </div>
+                    </div>
+                </div>
+                {{-- Sale ও standalone payment—দুই ধরনের entry-ই একই update route-এ সম্পাদনা হয়। --}}
+                <div class="modal fade" id="customerLedgerEditModal" tabindex="-1"
+                    aria-labelledby="customerLedgerEditModalLabel" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+                        <div class="modal-content">
+                            <div class="modal-header text-white bg-primary">
+                                <h5 class="mb-0 modal-title" id="customerLedgerEditModalLabel">
+                                    <i class="bx bx-edit-alt me-1"></i>Edit Ledger Entry
+                                </h5>
+                                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"
+                                    aria-label="Close"></button>
+                            </div>
+                            <form id="customerLedgerEditForm" method="POST" action="">
+                                @csrf
+                                @method('PUT')
+                                <input type="hidden" name="ledger_id" id="customerLedgerEditId">
+                                <div class="modal-body">
+                                    @if ($errors->any() && old('ledger_id'))
+                                        <div class="alert alert-danger" role="alert">
+                                            @foreach ($errors->all() as $error)
+                                                <div>{{ $error }}</div>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <label for="customerLedgerEditDate" class="form-label fw-semibold">Date</label>
+                                            <input type="date" name="sale_date" id="customerLedgerEditDate"
+                                                class="form-control" required>
+                                            @error('sale_date')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label for="customerLedgerEditInvoice" class="form-label fw-semibold">Invoice No.</label>
+                                            <input type="text" name="invoice_no" id="customerLedgerEditInvoice"
+                                                class="form-control">
+                                            @error('invoice_no')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-md-6" data-ledger-sale-fields>
+                                            <label for="customerLedgerEditProduct" class="form-label fw-semibold">Product Name</label>
+                                            <input type="text" name="product_name" id="customerLedgerEditProduct"
+                                                class="form-control">
+                                            @error('product_name')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-md-3" data-ledger-sale-fields>
+                                            <label for="customerLedgerEditQuantity" class="form-label fw-semibold">Quantity</label>
+                                            <input type="number" name="quantity" id="customerLedgerEditQuantity"
+                                                class="form-control" min="1" step="1">
+                                            @error('quantity')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-md-3" data-ledger-sale-fields>
+                                            <label for="customerLedgerEditUnitPrice" class="form-label fw-semibold">Unit Price</label>
+                                            <input type="number" name="unit_price" id="customerLedgerEditUnitPrice"
+                                                class="form-control" min="0" step="0.01">
+                                            @error('unit_price')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-md-6" data-ledger-sale-fields>
+                                            <label for="customerLedgerEditPaymentType" class="form-label fw-semibold">Payment Type</label>
+                                            <input type="text" id="customerLedgerEditPaymentType" class="form-control" readonly>
+                                        </div>
+                                        <div class="col-md-6" data-ledger-payment-fields>
+                                            <label for="customerLedgerEditPaymentAmount" class="form-label fw-semibold">Payment Amount</label>
+                                            <input type="number" name="payment_amount" id="customerLedgerEditPaymentAmount"
+                                                class="form-control" min="0.01" step="0.01">
+                                            @error('payment_amount')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-md-6" data-ledger-payment-fields>
+                                            <label for="customerLedgerEditPaidBy" class="form-label fw-semibold">Paid By</label>
+                                            <input type="text" name="paid_by" id="customerLedgerEditPaidBy"
+                                                class="form-control">
+                                            @error('paid_by')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-md-6" data-ledger-sale-fields>
+                                            <label for="customerLedgerEditEmployee" class="form-label fw-semibold">Employee</label>
+                                            <select name="employee_id" id="customerLedgerEditEmployee" class="form-select">
+                                                <option value="">Select employee</option>
+                                                @foreach ($employees as $employee)
+                                                    <option value="{{ $employee->id }}">{{ $employee->name }}</option>
+                                                @endforeach
+                                            </select>
+                                            @error('employee_id')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label for="customerLedgerEditReceiver" class="form-label fw-semibold">Received By</label>
+                                            <select name="received_by" id="customerLedgerEditReceiver" class="form-select">
+                                                <option value="">Select receiver</option>
+                                                @foreach ($employees as $employee)
+                                                    <option value="{{ $employee->id }}">{{ $employee->name }}</option>
+                                                @endforeach
+                                            </select>
+                                            @error('received_by')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                        <div class="col-12">
+                                            <label for="customerLedgerEditNotes" class="form-label fw-semibold">Notes</label>
+                                            <textarea name="notes" id="customerLedgerEditNotes" class="form-control" rows="2"></textarea>
+                                            @error('notes')
+                                                <span class="text-danger">{{ $message }}</span>
+                                            @enderror
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="modal-footer">
+                                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="bx bx-check me-1"></i>Update Entry
+                                    </button>
+                                </div>
+                            </form>
                         </div>
                     </div>
                 </div>
@@ -937,6 +1082,100 @@
     </style>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
+            // নির্বাচিত sale বা standalone payment-এর field ও route modal-এ বসিয়ে update submit করে।
+            const ledgerEditModal = document.getElementById('customerLedgerEditModal');
+            const ledgerEditForm = document.getElementById('customerLedgerEditForm');
+            if (ledgerEditModal && ledgerEditForm) {
+                const ledgerIdInput = ledgerEditForm.querySelector('#customerLedgerEditId');
+                const saleDateInput = ledgerEditForm.querySelector('#customerLedgerEditDate');
+                const invoiceInput = ledgerEditForm.querySelector('#customerLedgerEditInvoice');
+                const productInput = ledgerEditForm.querySelector('#customerLedgerEditProduct');
+                const quantityInput = ledgerEditForm.querySelector('#customerLedgerEditQuantity');
+                const unitPriceInput = ledgerEditForm.querySelector('#customerLedgerEditUnitPrice');
+                const paymentTypeInput = ledgerEditForm.querySelector('#customerLedgerEditPaymentType');
+                const paymentAmountInput = ledgerEditForm.querySelector('#customerLedgerEditPaymentAmount');
+                const paidByInput = ledgerEditForm.querySelector('#customerLedgerEditPaidBy');
+                const employeeInput = ledgerEditForm.querySelector('#customerLedgerEditEmployee');
+                const receiverInput = ledgerEditForm.querySelector('#customerLedgerEditReceiver');
+                const notesInput = ledgerEditForm.querySelector('#customerLedgerEditNotes');
+                const saleFieldGroups = ledgerEditForm.querySelectorAll('[data-ledger-sale-fields]');
+                const paymentFieldGroups = ledgerEditForm.querySelectorAll('[data-ledger-payment-fields]');
+
+                const setLedgerEntryType = function(entryType) {
+                    const isSale = entryType === 'sale';
+                    saleFieldGroups.forEach(function(group) {
+                        group.classList.toggle('d-none', !isSale);
+                        group.querySelectorAll('input, select, textarea').forEach(function(input) {
+                            input.disabled = !isSale;
+                        });
+                    });
+                    paymentFieldGroups.forEach(function(group) {
+                        group.classList.toggle('d-none', isSale);
+                        group.querySelectorAll('input, select, textarea').forEach(function(input) {
+                            input.disabled = isSale;
+                        });
+                    });
+                    productInput.required = isSale;
+                    quantityInput.required = isSale;
+                    unitPriceInput.required = isSale;
+                    paymentAmountInput.required = !isSale;
+                };
+
+                ledgerEditModal.addEventListener('show.bs.modal', function(event) {
+                    const trigger = event.relatedTarget;
+                    if (!(trigger instanceof HTMLElement)) {
+                        console.error('Customer Ledger Edit modal was opened without a ledger row button.');
+                        event.preventDefault();
+                        return;
+                    }
+
+                    const updateUrl = trigger.dataset.updateUrl;
+                    const entryType = trigger.dataset.entryType;
+                    if (!updateUrl || !['sale', 'payment'].includes(entryType)) {
+                        console.error('Customer Ledger Edit button is missing its update URL or entry type.');
+                        event.preventDefault();
+                        return;
+                    }
+
+                    ledgerEditForm.action = updateUrl;
+                    ledgerIdInput.value = trigger.dataset.ledgerEditId || '';
+                    setLedgerEntryType(entryType);
+                    saleDateInput.value = trigger.dataset.saleDate || '';
+                    invoiceInput.value = trigger.dataset.invoiceNo || '';
+                    productInput.value = trigger.dataset.productName || '';
+                    quantityInput.value = trigger.dataset.quantity || '';
+                    unitPriceInput.value = trigger.dataset.unitPrice || '';
+                    paymentTypeInput.value = (trigger.dataset.paymentType || '').replace(/_/g, ' ');
+                    paymentAmountInput.value = trigger.dataset.paymentAmount || '';
+                    paidByInput.value = trigger.dataset.paidBy || '';
+                    employeeInput.value = trigger.dataset.employeeId || '';
+                    receiverInput.value = trigger.dataset.receivedBy || '';
+                    notesInput.value = trigger.dataset.notes || '';
+                });
+
+                const failedLedgerId = @json(old('ledger_id'));
+                if (failedLedgerId) {
+                    const failedTrigger = Array.from(document.querySelectorAll(
+                        '#myTable [data-ledger-edit-id]')).find(function(button) {
+                        return button.dataset.ledgerEditId === String(failedLedgerId);
+                    });
+                    if (failedTrigger) {
+                        failedTrigger.click();
+                        setLedgerEntryType(failedTrigger.dataset.entryType);
+                        saleDateInput.value = @json(old('sale_date', ''));
+                        invoiceInput.value = @json(old('invoice_no', ''));
+                        productInput.value = @json(old('product_name', ''));
+                        quantityInput.value = @json(old('quantity', ''));
+                        unitPriceInput.value = @json(old('unit_price', ''));
+                        paymentAmountInput.value = @json(old('payment_amount', ''));
+                        paidByInput.value = @json(old('paid_by', ''));
+                        employeeInput.value = @json(old('employee_id', ''));
+                        receiverInput.value = @json(old('received_by', ''));
+                        notesInput.value = @json(old('notes', ''));
+                    }
+                }
+            }
+
             // একই modal-এ click করা ledger row-এর তথ্য বসিয়ে ওই row-এর payment route-এ submit করে।
             const receivePaymentModal = document.getElementById('receivePaymentModal');
             const receivePaymentForm = document.getElementById('receivePaymentForm');

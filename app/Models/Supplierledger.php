@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Supplierledger extends Model
 {
+    // Ledger edit modal-এর input-গুলো নিরাপদে update করার জন্য অনুমোদিত column-এর তালিকা।
     protected $fillable = [
         'supplier_id',
         'invoice_id',

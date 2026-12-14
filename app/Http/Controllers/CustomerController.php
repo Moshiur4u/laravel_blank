@@ -202,6 +202,7 @@ class CustomerController extends Controller
      */
     public function ledgerEdit($id)
     {
+        // তালিকার Edit modal সরাসরি update route ব্যবহার করে; পুরোনো edit URL-ও inline form-এর জন্য সচল রাখা হয়েছে।
         $ledger = CustomerLedger::with(['payments.receiver'])->findOrFail($id); // edit form-এর জন্য ledger ও payment history লোড করে।
         $customer = Customer::with('employee')->findOrFail($ledger->customer_id); // customer তথ্য ও দায়িত্বপ্রাপ্ত কর্মী আনে।
         $employees = User::query()->visibleToCurrentUser()->orderBy('name')->get(); // dropdown-এ অনুমোদিত কর্মীদের সাজানো তালিকা দেয়।
@@ -218,6 +219,7 @@ class CustomerController extends Controller
      */
     public function ledgerUpdate(Request $request, $id)
     {
+        // Modal এবং পুরোনো inline form একই validation ও transaction logic ব্যবহার করে।
         $ledger = CustomerLedger::findOrFail($id); // edit হওয়া ledger row চিহ্নিত করে।
         $rules = [ // উভয় entry type-এর সাধারণ field validation।
             'sale_date' => 'required|date', // ledger row-র তারিখ বাধ্যতামূলক।
